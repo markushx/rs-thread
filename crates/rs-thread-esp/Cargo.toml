@@ -3,7 +3,6 @@ name = "rs-thread-esp"
 description = "ESP32-C6/H2 platform drivers (802.15.4 radio, RNG, clock/alarm) for rs-thread"
 version.workspace = true
 edition.workspace = true
-# esp-hal 0.23 requires Rust 1.88; matches the workspace MSRV.
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -22,18 +21,18 @@ default = ["esp32c6"]
 # `dep:xyz` activates the optional dep; `dep?/feature` forwards the chip
 # feature to it only when the dep is present (safely ignored on other targets).
 esp32c6 = [
-    "dep:esp-ieee802154",
+    "dep:esp-radio",
     "dep:esp-hal",
     "dep:esp-storage",
-    "esp-ieee802154?/esp32c6",
+    "esp-radio?/esp32c6",
     "esp-hal?/esp32c6",
     "esp-storage?/esp32c6",
 ]
 esp32h2 = [
-    "dep:esp-ieee802154",
+    "dep:esp-radio",
     "dep:esp-hal",
     "dep:esp-storage",
-    "esp-ieee802154?/esp32h2",
+    "esp-radio?/esp32h2",
     "esp-hal?/esp32h2",
     "esp-storage?/esp32h2",
 ]
@@ -42,6 +41,8 @@ defmt = [
     "dep:defmt",
     "rs-thread-platform/defmt",
     "rs-thread-core/defmt",
+    "esp-radio?/defmt",
+    "esp-hal?/defmt",
 ]
 
 # Enable ECDSA P-256 and EC-JPAKE P-256 (EspP256 and EcdsaP256 for EspCrypto).
@@ -58,15 +59,13 @@ defmt = { workspace = true, optional = true }
 # On the host (x86-64, aarch64) the target-conditional block is not compiled;
 # the crate builds as an empty stub so the workspace still checks there.
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-# IEEE 802.15.4 radio driver for ESP32-C6/H2.
-# Requires the `unstable` esp-hal feature; BLE coexistence not yet supported.
-esp-ieee802154 = { version = "0.5", default-features = false, optional = true }
-# esp-hal for the RNG peripheral and peripheral type aliases.
-# 0.23 is the latest version whose full dependency tree is on crates.io;
-# update to 1.x once esp-riscv-rt 0.14 is published.
-esp-hal = { version = "0.23", default-features = false, optional = true }
+# IEEE 802.15.4 radio driver for ESP32-C6/H2 (`esp_radio::ieee802154`), the
+# successor of the `esp-ieee802154` crate. Its 802.15.4 API is `unstable`.
+esp-radio = { version = "1.0.0-beta.1", default-features = false, features = ["unstable", "ieee802154"], optional = true }
+# esp-hal for the RNG, AES, eFuse and peripheral types (`unstable` APIs).
+esp-hal = { version = "~1.2", default-features = false, features = ["unstable"], optional = true }
 # Flash storage for the settings log (synchronous NorFlash, wrapped async).
-esp-storage = { version = "0.4", default-features = false, features = ["nor-flash"], optional = true }
+esp-storage = { version = "0.10", features = ["embedded-storage"], optional = true }
 # Async NorFlash trait for the flash module.
 embedded-storage-async = "0.4"
 embedded-storage = "0.3"

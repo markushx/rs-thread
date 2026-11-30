@@ -77,12 +77,12 @@ pub use radio::{EspRadio, EspRadioError};
 
 /// The ESP32-C6 RNG peripheral as a `rand_core` 0.10 `CryptoRng` entropy source.
 ///
-/// esp-hal 0.23 implements `rand_core 0.6` on its `Rng`; this newtype bridges
-/// the gap to `rand_core 0.10` required by `rs-thread-instance`.
+/// esp-hal's `Rng` is only a `TryRng`; this newtype adds the `TryCryptoRng`
+/// marker that `rs-thread-instance` requires (see the safety note below).
 ///
 /// Create with:
 /// ```ignore
-/// let rng = EspRng::new(esp_hal::rng::Rng::new(peripherals.RNG));
+/// let rng = EspRng::new(esp_hal::rng::Rng::new());
 /// ```
 #[cfg(target_arch = "riscv32")]
 #[derive(Clone, Copy)]

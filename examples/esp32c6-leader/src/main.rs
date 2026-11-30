@@ -13,6 +13,8 @@ use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_time::Timer;
 use esp_backtrace as _;
+
+esp_bootloader_esp_idf::esp_app_desc!();
 use esp32c6_leader::{Board, ext_address, flash};
 use rs_thread_core::crypto::soft::SoftCrypto;
 use rs_thread_embassy::{Resources, RsThread};
@@ -32,7 +34,7 @@ type Res =
     Resources<NoopRawMutex, EmbassyClock, RamSettings<4096>, SoftCrypto, rs_thread_esp::EspRng>;
 static RES: StaticCell<Res> = StaticCell::new();
 
-#[embassy_executor::main]
+#[esp_rtos::main]
 async fn main(spawner: Spawner) {
     println!("rs-thread: board init start");
     let Board {
@@ -42,7 +44,7 @@ async fn main(spawner: Spawner) {
         boot_button,
         ..
     } = esp32c6_leader::init(&spawner);
-    println!("rs-thread: board init done, MAC={:02X?}", esp_hal::efuse::Efuse::mac_address());
+    println!("rs-thread: board init done, MAC={:02X?}", esp_hal::efuse::base_mac_address().as_bytes());
 
     // Factory reset if BOOT button is held at startup.
     if flash::factory_reset_requested(&boot_button).await {

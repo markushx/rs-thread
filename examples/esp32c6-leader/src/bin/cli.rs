@@ -12,6 +12,8 @@
 use defmt_rtt as _;
 use embassy_executor::Spawner;
 use esp_backtrace as _;
+
+esp_bootloader_esp_idf::esp_app_desc!();
 use esp32c6_leader::{Board, ext_address, flash};
 use rs_thread_core::crypto::soft::SoftCrypto;
 use rs_thread_embassy::{Resources, RsThread};
@@ -31,7 +33,7 @@ type Res = Resources<
 >;
 static RES: StaticCell<Res> = StaticCell::new();
 
-#[embassy_executor::main]
+#[esp_rtos::main]
 async fn main(spawner: Spawner) {
     let Board {
         mut radio,

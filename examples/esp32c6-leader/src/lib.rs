@@ -6,12 +6,11 @@
 
 #![no_std]
 
-pub mod time_driver;
-
 use embassy_executor::Spawner;
 use esp_hal::{
-    gpio::{Input, Pull},
+    gpio::{Input, InputConfig, Pull},
     rng::Rng,
+    timer::timg::TimerGroup,
     uart::Uart,
 };
 use rs_thread_esp::{EspFlash, EspRadio, EspRng};
@@ -74,21 +73,25 @@ pub struct Board {
     pub uart: Uart<'static, esp_hal::Blocking>,
 }
 
-/// Initialise clocks, the embassy-time driver, radio, RNG, flash and peripherals.
+/// Initialise clocks, the scheduler (and with it the embassy-time driver),
+/// radio, RNG, flash and peripherals.
 ///
-/// Must be called once at the start of `main` (or the first `async fn`).
+/// Must be called once at the start of the `#[esp_rtos::main]` function.
 pub fn init(_spawner: &Spawner) -> Board {
     let p = esp_hal::init(esp_hal::Config::default());
+    // esp-radio allocates its driver state on the heap.
+    esp_alloc::heap_allocator!(size: 32 * 1024);
 
-    // Set up the embassy-time 0.5 driver (SYSTIMER UNIT0 + COMP0).
-    time_driver::init(p.SYSTIMER);
+    // esp-rtos: scheduler tick on TIMG0, embassy-time driver on top of it.
+    let timg0 = TimerGroup::new(p.TIMG0);
+    esp_rtos::start(timg0.timer0, p.FROM_CPU_INTR0);
 
-    // 802.15.4 radio: esp-ieee802154 wraps the IEEE802154 and RADIO_CLK peripherals.
-    let ieee = esp_ieee802154::Ieee802154::new(p.IEEE802154, p.RADIO_CLK);
+    // 802.15.4 radio (esp-radio enables the PHY and modem clocks itself).
+    let ieee = esp_radio::ieee802154::Ieee802154::new(p.IEEE802154);
     let radio = EspRadio::new(ieee);
 
     // Flash accessor: points at the reserved settings region at the end of flash.
-    let flash = EspFlash::new(flash::THREAD_START);
+    let flash = EspFlash::new(p.FLASH, flash::THREAD_START);
 
     // UART0 on the standard pins (TX=GPIO16, RX=GPIO17 on DevKitC-1 and NanoC6).
     let uart = Uart::new(p.UART0, esp_hal::uart::Config::default())
@@ -97,11 +100,11 @@ pub fn init(_spawner: &Spawner) -> Board {
         .with_rx(p.GPIO17);
 
     // Boot / factory-reset button (GPIO9, pulled up, low-active).
-    let boot_button = Input::new(p.GPIO9, Pull::Up);
+    let boot_button = Input::new(p.GPIO9, InputConfig::default().with_pull(Pull::Up));
 
     Board {
         radio,
-        rng: EspRng::new(Rng::new(p.RNG)),
+        rng: EspRng::new(Rng::new()),
         flash,
         boot_button,
         uart,
@@ -114,7 +117,8 @@ pub fn init(_spawner: &Spawner) -> Board {
 /// inserting 0xFF 0xFE in the middle (the standard expansion) and setting
 /// the LA bit.
 pub fn ext_address() -> rs_thread_instance::ExtAddress {
-    let mac = esp_hal::efuse::Efuse::mac_address();
+    let mac = esp_hal::efuse::base_mac_address();
+    let mac = mac.as_bytes();
     let mut a = [0u8; 8];
     a[0] = (mac[0] | 0x02) & !0x01; // LA bit set, multicast bit cleared
     a[1] = mac[1];

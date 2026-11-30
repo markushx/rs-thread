@@ -26,7 +26,7 @@
 use core::cell::RefCell;
 
 use critical_section::Mutex;
-use esp_hal::aes::{Aes, Mode};
+use esp_hal::aes::Aes;
 use rs_thread_core::crypto::{
     backend::{AES_BLOCK_LEN, AES128_KEY_LEN, CryptoBackend},
     ecjpake::{P256, POINT_LEN, SCALAR_LEN, SoftP256},
@@ -56,7 +56,7 @@ impl rs_thread_core::crypto::Aes128 for EspAes128 {
     fn encrypt_block(&self, block: &mut [u8; AES_BLOCK_LEN]) {
         critical_section::with(|cs| {
             if let Some(hw) = AES_HW.borrow(cs).borrow_mut().as_mut() {
-                hw.process(block, Mode::Encryption128, self.0);
+                hw.encrypt(block, self.0);
             }
         });
     }

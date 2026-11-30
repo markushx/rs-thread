@@ -1,18 +1,29 @@
-//! [`Radio`] over the `esp-ieee802154` crate.
+//! [`Radio`] over the 802.15.4 driver of `esp-radio`
+//! (`esp_radio::ieee802154`).
 //!
 //! # Capabilities
 //!
-//! `EspRadio` reports no MAC-offload capabilities (`MacCapabilities::empty()`),
-//! so the rs-thread soft-MAC layer handles address filtering, software ACK,
-//! CSMA-CA backoff, retransmissions and transmit security entirely in software.
-//! This is the same level as the `radio-embassy` nRF backend.
+//! The hardware does what has to happen within the 802.15.4 turnaround time:
+//! address filtering, ACKs for received frames (`RX_ACK`) and the wait for
+//! the ACK of a transmitted frame, with its timeout (`TX_ACK`,
+//! `ACK_TIMEOUT`). An ACK sent from software cannot meet the ~864 µs
+//! `macAckWaitDuration`, and a parent that misses its child's ACKs
+//! retransmits every frame and eventually drops the child.
 //!
-//! The esp-ieee802154 0.8 driver does perform hardware CSMA-CA internally
-//! before every transmission, but it does not expose the result (success vs.
-//! CCA failure) through its callback API, so the soft-MAC keeps its own retry
-//! loop on top.
+//! The rs-thread soft-MAC does the rest: CSMA-CA backoff, retransmissions and
+//! transmit security. When the MAC asks for CCA (`cca_threshold` is `Some`)
+//! the hardware runs it before the frame.
 //!
-//! Energy scan is not exposed by the esp-ieee802154 public API; `energy_scan`
+//! The driver reports a failed transmission without its cause. A frame that
+//! asked for an ACK and failed is reported as [`RadioErrorKind::RxAckTimeout`]
+//! (the CCA of such a frame failing looks the same); one that did not ask for
+//! an ACK as [`RadioErrorKind::TxFailed`]. The MAC retries both.
+//!
+//! esp-radio does not expose the source-address-match table, so the hardware
+//! ACK carries Frame Pending = 0 (`SRC_MATCH` is not reported). A sleepy child
+//! of an ESP32 parent therefore does not stay awake for queued frames.
+//!
+//! Energy scan is not exposed by the driver's public API; `energy_scan`
 //! uses the default no-op implementation (returns `RSSI_INVALID`).
 //!
 //! Sleep mode is not exposed; `set_sleep` is a no-op. Without `AUTO_SLEEP`
@@ -26,15 +37,15 @@
 //! `receive` futures. Only one `EspRadio` instance may exist at a time (a
 //! constraint the firmware naturally satisfies).
 //!
-//! # Note on BLE coexistence
+//! # BLE coexistence
 //!
-//! esp-ieee802154 0.8.0 does not support Wi-Fi/BLE coexistence. The Matter
-//! light firmware (Phase 17d) requires a different radio path that integrates
-//! with the ESP coexistence framework.
+//! The ESP32-C6 shares one RF front end between BLE and 802.15.4. The Matter
+//! light runs BLE (commissioning) and Thread one after the other, which needs
+//! no coexistence arbitration.
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use esp_ieee802154::{CcaMode, Config, Ieee802154};
+use esp_radio::ieee802154::{CcaMode, Config, Ieee802154};
 use rs_thread_platform::radio::{
     Capabilities, Config as RadioConfig, MacCapabilities, PsduRxInfo, PsduTxInfo, RadioCaps,
     RadioError, RadioErrorKind, SrcMatchConfig,
@@ -46,11 +57,17 @@ const FCS_LEN: usize = 2;
 const MAX_PSDU_LEN: usize = 127;
 
 // Module-level signals: safe because there is exactly one EspRadio at a time.
-static TX_DONE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// The end of a transmission: `true` when the frame went out, `false` when
+/// the driver gave up (CCA failure, abort).
+static TX_DONE: Signal<CriticalSectionRawMutex, bool> = Signal::new();
 static RX_AVAIL: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 fn on_tx_done() {
-    TX_DONE.signal(());
+    TX_DONE.signal(true);
+}
+
+fn on_tx_failed() {
+    TX_DONE.signal(false);
 }
 
 fn on_rx_avail() {
@@ -82,19 +99,21 @@ impl core::fmt::Debug for EspRadio<'_> {
 }
 
 impl<'d> EspRadio<'d> {
-    /// Create an `EspRadio` from an initialised `esp-ieee802154` driver.
+    /// Create an `EspRadio` from an initialised `esp_radio` 802.15.4 driver.
     ///
-    /// Registers the TX-done and RX-available callbacks immediately.
+    /// Registers the TX-done / TX-failed and RX-available callbacks immediately.
     pub fn new(mut hw: Ieee802154<'d>) -> Self {
         hw.set_tx_done_callback_fn(on_tx_done);
+        hw.set_tx_failed_callback_fn(on_tx_failed);
         hw.set_rx_available_callback_fn(on_rx_avail);
-        // Start with a known config: promiscuous (the soft-MAC filters),
-        // no hardware ACK (the soft-MAC ACKs in software), channel 11.
+        // Start with a known config: hardware address filtering and ACKs
+        // (sent and awaited), channel 11. The addresses come with
+        // `set_config`.
         let cfg = Config {
-            promiscuous: true,
-            auto_ack_tx: false,
-            auto_ack_rx: false,
-            enhance_ack_tx: false,
+            promiscuous: false,
+            auto_ack_tx: true,
+            auto_ack_rx: true,
+            enhance_ack_tx: true,
             coordinator: false,
             rx_when_idle: false,
             txpower: RadioCaps::DEFAULT_TX_POWER,
@@ -104,6 +123,7 @@ impl<'d> EspRadio<'d> {
             pan_id: None,
             short_addr: None,
             ext_addr: None,
+            ..Config::default()
         };
         hw.set_config(cfg);
         Self {
@@ -129,11 +149,17 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
 
     async fn init(&mut self) -> Result<RadioCaps, Self::Error> {
         Ok(RadioCaps {
-            // No PHY capabilities beyond the basics: no energy scan, no timed
+            // The ACK wait has a hardware timeout; no energy scan, no timed
             // TX/RX, no auto-sleep, no transmit security offload.
-            phy: Capabilities::TRANSMIT_FRAME_POWER,
-            // No MAC offload: the soft-MAC handles all ACK, filtering, CSMA.
-            mac: MacCapabilities::empty(),
+            phy: Capabilities::TRANSMIT_FRAME_POWER | Capabilities::ACK_TIMEOUT,
+            // ACKs and address filtering in hardware; no source-match table
+            // (see the module docs).
+            mac: MacCapabilities::TX_ACK
+                | MacCapabilities::RX_ACK
+                | MacCapabilities::PROMISCUOUS
+                | MacCapabilities::FILTER_PAN_ID
+                | MacCapabilities::FILTER_SHORT_ADDR
+                | MacCapabilities::FILTER_EXT_ADDR,
             // ESP32-C6 802.15.4 receiver sensitivity (datasheet: −100 dBm typ.).
             receive_sensitivity: -100,
             default_tx_power: RadioCaps::DEFAULT_TX_POWER,
@@ -152,8 +178,7 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
         self.cfg.pan_id = config.pan_id;
         self.cfg.short_addr = config.short_addr;
         self.cfg.ext_addr = config.ext_addr;
-        // The soft-MAC handles filtering and promiscuous mode; keep the radio
-        // in promiscuous mode so the soft-MAC sees every frame.
+        self.cfg.promiscuous = config.promiscuous;
         self.hw.set_config(self.cfg);
         Ok(())
     }
@@ -174,7 +199,7 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
     }
 
     async fn set_sleep(&mut self) -> Result<(), Self::Error> {
-        // esp-ieee802154 has no explicit sleep; the receiver stays on.
+        // The driver has no explicit sleep; the receiver stays on.
         // The MAC will call `set_receive` when it wants frames again.
         self.receiving = false;
         Ok(())
@@ -187,19 +212,19 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
         channel: u8,
         power: i8,
         cca_threshold: Option<i8>,
-        _ack_psdu_buf: Option<&mut [u8]>,
+        ack_psdu_buf: Option<&mut [u8]>,
     ) -> Result<Option<PsduRxInfo>, Self::Error> {
-        // Switch channel and power if needed.
-        let cca_mode = if cca_threshold.is_some() {
-            CcaMode::Ed
-        } else {
-            CcaMode::Carrier
-        };
-        if self.cfg.channel != channel || self.cfg.txpower != power || self.cfg.cca_mode != cca_mode
+        // Switch channel, power and CCA threshold if needed. With a threshold
+        // the hardware runs an energy-detect CCA before the frame.
+        let cca_threshold_dbm = cca_threshold.unwrap_or(self.cfg.cca_threshold);
+        if self.cfg.channel != channel
+            || self.cfg.txpower != power
+            || self.cfg.cca_threshold != cca_threshold_dbm
         {
             self.cfg.channel = channel;
             self.cfg.txpower = power;
-            self.cfg.cca_mode = cca_mode;
+            self.cfg.cca_threshold = cca_threshold_dbm;
+            self.cfg.cca_mode = CcaMode::Ed;
             self.hw.set_config(self.cfg);
         }
 
@@ -215,22 +240,60 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
         // Clear any stale TX-done signal from a previous transmit.
         TX_DONE.reset();
 
-        // Hand the frame to the driver (it always returns Ok(())).
+        // Hand the frame to the driver.
         self.hw
-            .transmit_raw(psdu)
-            .map_err(|_| EspRadioError(RadioErrorKind::TxFailed))?;
+            .transmit_raw(psdu, cca_threshold.is_some())
+            .map_err(|_| EspRadioError(RadioErrorKind::TxInvalid))?;
 
-        // Wait for the TX-done ISR callback.
-        TX_DONE.wait().await;
+        // Wait for the TX-done or TX-failed ISR callback.
+        let sent = TX_DONE.wait().await;
 
         // Restart receive on the same channel (the driver stops RX during TX).
         if self.receiving {
             self.hw.start_receive();
         }
 
-        // Return None: no ACK received by this driver (the soft-MAC layer
-        // handles the ACK wait by calling `receive` after `transmit` returns).
-        Ok(None)
+        // Frame Control bit 5: Acknowledgment Request. With it set the
+        // hardware waited for the ACK (auto_ack_tx).
+        let ack_request = psdu[0] & 0x20 != 0;
+
+        if !sent {
+            // No ACK (or a busy channel, which the driver does not tell
+            // apart); the MAC retries either way.
+            let kind = if ack_request {
+                RadioErrorKind::RxAckTimeout
+            } else {
+                RadioErrorKind::TxFailed
+            };
+            return Err(EspRadioError(kind));
+        }
+        if !ack_request {
+            return Ok(None);
+        }
+
+        // Hand the hardware-received ACK to the MAC, which checks its
+        // sequence number and Frame Pending bit. The ACK PSDU has the same
+        // layout as a received frame: PHR, then RSSI / LQI in place of the FCS.
+        let Some(buf) = ack_psdu_buf else {
+            return Ok(None);
+        };
+        let Some(ack) = self.hw.get_ack_frame() else {
+            return Err(EspRadioError(RadioErrorKind::RxAckInvalid));
+        };
+        let len = usize::from(ack.data[0] & 0x7f).min(ack.data.len() - 1);
+        if len <= FCS_LEN || len > buf.len() {
+            return Err(EspRadioError(RadioErrorKind::RxAckInvalid));
+        }
+        buf[..len].copy_from_slice(&ack.data[1..1 + len]);
+        Ok(Some(PsduRxInfo {
+            len,
+            channel: ack.channel,
+            rssi: Some(buf[len - 2] as i8),
+            lqi: Some(buf[len - 1]),
+            timestamp_us: None,
+            ack_security: None,
+            acked_with_frame_pending: None,
+        }))
     }
 
     async fn receive(&mut self, psdu_buf: &mut [u8]) -> Result<PsduRxInfo, Self::Error> {
