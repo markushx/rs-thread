@@ -225,7 +225,10 @@ fn paint_stack() {
     }
 }
 
-/// Bytes of stack used so far (deepest point reached).
+/// Bytes of stack used so far (deepest point reached). Returns 0 when the
+/// paint is inactive, e.g. under `flip-link`, which relocates the stack below
+/// `.bss` so `_stack_start < __sheap` (flip-link already catches an overflow
+/// as a fault, so the paint is not needed there).
 fn stack_high_water() -> usize {
     let mut p = core::ptr::addr_of!(__sheap);
     let top = core::ptr::addr_of!(_stack_start) as usize;
@@ -235,7 +238,7 @@ fn stack_high_water() -> usize {
             p = p.add(1);
         }
     }
-    top - p as usize
+    top.saturating_sub(p as usize)
 }
 
 /// KV key of the persisted MAC extended address.

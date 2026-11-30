@@ -25,6 +25,42 @@ cargo clippy --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --exclude openthread-sys
 ```
 
+## Building the nRF52840 firmware (Nordic C 802.15.4 driver)
+
+The `radio-nrf802154` backend of `rs-thread-nrf` (the default of the
+`examples/nrf52840-*` firmwares) links Nordic's 802.15.4 driver, which
+`nrf-802154-sys` compiles from C with `clang` and `cmake`. Requirements:
+
+- the `thumbv7em-none-eabihf` target, `clang`, `cmake`, Rust 1.93+, and
+  `probe-rs` to flash (the examples' `cargo run` runner);
+- `flip-link` (`cargo install flip-link`) for `nrf52840-light`: its
+  `.cargo/config.toml` uses it as the linker so a stack overflow faults
+  cleanly instead of corrupting memory. The deep Matter BLE-commissioning
+  (PASE/CASE) call stack needs it — without it the light crashes mid-commission;
+- on **macOS**, an `llvm-ar` shim. Apple's `/usr/bin/ar` silently drops the
+  ELF objects the cross-compiled driver produces, so the archive links empty
+  and the final link fails with undefined `nrf_802154_*` symbols. CMake takes
+  `ar`/`ranlib` from the C compiler's directory, so put all three in one dir
+  and prepend it to `PATH`:
+
+```sh
+rustup component add llvm-tools              # provides llvm-ar
+LLVMAR="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/host: //p')/bin/llvm-ar"
+SHIM="$(mktemp -d)"
+ln -s "$LLVMAR" "$SHIM/ar"                    # llvm-ar keeps ELF objects
+ln -s /usr/bin/clang "$SHIM/clang"           # CMake finds ar next to clang
+printf '#!/bin/sh\nexit 0\n' > "$SHIM/ranlib"; chmod +x "$SHIM/ranlib"
+
+cd examples/nrf52840-leader
+PATH="$SHIM:$PATH" cargo run --release       # build, flash, stream defmt/RTT
+```
+
+The C driver is built once per target directory. `nrf-802154-sys` 0.2.0
+vendors its sources (~39 MB: Nordic `nrf_802154` + nrfx + the 802.15.4
+service-layer libs, ARM CMSIS), so there is no large git fetch — the nrf52840
+build links only `libnrf-802154-sl.a` (~53 KB) plus the nrf52840 MDK/CMSIS
+headers. See `crates/rs-thread-nrf/src/lib.rs` for the full backend notes.
+
 ## Links
 
 OpenThread: <https://github.com/openthread/openthread>
