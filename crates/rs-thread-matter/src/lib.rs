@@ -19,16 +19,13 @@
 //! | ICD network parameters (`Icd::net_params`) | [`icd::IcdFollower`] | data poll period, link mode |
 //! | `ThreadDriver` / `ThreadCoexDriver` | [`driver::ThreadRunner`] / [`driver::ThreadCoexRunner`] | `RsThread::run` + [`persist::ThreadPersist`] (settings in a `KvBlobStore` blob) + ICD follower |
 //!
-//! # rs-matter revision
+//! # rs-matter version
 //!
-//! rs-matter is pinned in the workspace `Cargo.toml` to the `v0.5.1` release
-//! tag of <https://github.com/project-chip/rs-matter>: the crates are split
-//! (`rs-matter-stack`, `-transport`, `-dm`, ...) and `rs-matter-stack` of the
-//! 0.5 line is not published as a git-free workspace on crates.io yet, so the
-//! whole workspace is taken from one git revision. The facade crate
-//! `rs-matter` re-exports every sub-crate (`rs_matter::stack`,
-//! `rs_matter::transport`, `rs_matter::dm`, ...), so this crate depends on
-//! the facade only. rs-matter needs Rust 1.92, hence `rust-version = "1.92"`
+//! rs-matter is a split workspace on crates.io (`rs-matter-stack`,
+//! `-transport`, `-dm`, ...); this crate depends on version `0.5.1` of the
+//! facade crate `rs-matter`, which re-exports every sub-crate
+//! (`rs_matter::stack`, `rs_matter::transport`, `rs_matter::dm`, ...), so the
+//! facade is the only rs-matter dependency. rs-matter needs Rust 1.92, hence `rust-version = "1.92"`
 //! for this crate (the workspace MSRV stays 1.85), and `heapless >= 0.9.2`
 //! (through `domain`), which moved the lockfile to 0.9.3 (rustc 1.87) for the
 //! whole workspace.

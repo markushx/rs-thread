@@ -67,9 +67,10 @@ embassy-sync = { version = "0.8", default-features = false }
 p256 = { version = "0.14", default-features = false, features = ["arithmetic"] }
 # Test-only: differential testing of CCM* against the RustCrypto `ccm` crate.
 ccm = { version = "0.6", default-features = false }
-# rs-matter is not published as a git-free workspace on crates.io yet, so the
-# whole workspace is pinned to one git revision: the v0.5.1 release tag.
-rs-matter = { git = "https://github.com/project-chip/rs-matter", tag = "v0.5.1", default-features = false }
+# rs-matter 0.5 is on crates.io as a split workspace (rs-matter re-exports the
+# sub-crates). Needs Rust 1.92 (the workspace MSRV stays lower; only
+# rs-thread-matter raises its own `rust-version`).
+rs-matter = { version = "0.5.1", default-features = false }
 # Virtual embassy-time driver of the test harness (rs-thread-sim `testing`).
 embassy-time-driver = { version = "0.2", default-features = false }
 embassy-time-queue-utils = { version = "0.3", default-features = false }
