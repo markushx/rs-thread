@@ -78,6 +78,29 @@ Notes, no optimisation done:
   features `stack-max-*`, `max-fabrics-*`), a smaller bump.
 - The ESP32-C6 (512 kB) and ESP32-H2 (320 kB) have room.
 
+## ESP32-C6 firmware
+
+Release builds (2026-11-30; esp-hal 1.2, esp-rtos 0.4, esp-radio 1.0.0-beta.1,
+`opt-level = "s"`, fat LTO), from `llvm-size -A` of the ELF. Flash is the
+flash-mapped code and read-only data plus the initialised RAM sections loaded
+from flash; static RAM is the RAM-resident code (`.trap`, `.rwtext*`,
+`.adv_fast_execute_code_*`), `.data*`, `.bss` and `.noinit`, without the stack.
+
+| Firmware | Flash | Static RAM | of which heap (esp-alloc) | Stack region left |
+|---|---|---|---|---|
+| `esp32c6-leader` (FTD, `RamSettings<4096>`) | 457536 B (446.8 KiB) | 111976 B (109.4 KiB) | 32768 | 340136 |
+| `esp32c6-light` (`ble,log-serial`) | 1404104 B (1371.2 KiB) | 309896 B (302.6 KiB) | 73728 | 164704 |
+
+- Leader against the Phase 17 target (≤ 450 KB flash, ≤ 100 KB static RAM):
+  flash at the target; RAM about 77 KiB without the esp-alloc heap, which
+  esp-radio needs for its driver state (32 KiB, not yet measured for its peak).
+- The light's Wi-Fi/BLE blobs add about 26 KiB of RAM-resident code
+  (`.rwtext.wifi`) and 26 KiB of `.adv_fast_execute_code_*`; 29.5 KiB of its
+  72 KiB heap were in use while it advertised over BLE (the peak through a
+  full commissioning is not recorded yet).
+- Both are far inside the 4 MiB flash (the light's settings regions start at
+  0x3E4000) and the C6's 512 KiB SRAM.
+
 ## Target devices
 
 | Device | RAM | Instance (default) | Instance (MTD) |

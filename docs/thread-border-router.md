@@ -233,6 +233,25 @@ see the chip-tool Darwin guide (`docs/guides/darwin.md`, "Using chip-tool on mac
 The terminal also needs Bluetooth permission (System Settings, Privacy and
 Security, Bluetooth). Linux chip-tool (BlueZ) needs neither.
 
+### ESP32-C6 light
+
+`examples/esp32c6-light` commissions the same way (verified 2026-11-30 against
+ot-br-posix on the nRF52840 Dongle: commissioning, on/off over Thread, restore
+after a reboot; details and radio quirks in `docs/esp32c6-hardware.md`). The
+esp-radio BLE controller is kept once it is up (esp-radio powers the modem down
+under Thread when the last BLE connector is dropped), so it is not dropped when
+the window closes.
+
+```sh
+cd examples/esp32c6-light
+cargo build --release --no-default-features --features ble,log-serial
+espflash erase-flash --chip esp32c6 --port /dev/cu.usbmodem<ESP>   # unprovisioned
+espflash flash --chip esp32c6 --port /dev/cu.usbmodem<ESP> --non-interactive \
+  --monitor --log-format defmt <target-dir>/riscv32imac-unknown-none-elf/release/esp32c6-light
+chip-tool pairing code-thread 11 hex:<active dataset TLVs> 34970112332
+chip-tool onoff toggle 11 1
+```
+
 ## 6. Troubleshooting
 
 - **Verified on the DK (BLE build, 2026-11-14)**: `test-factory-reset` erased
