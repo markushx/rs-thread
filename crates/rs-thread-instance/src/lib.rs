@@ -703,6 +703,9 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
             addr_of_mut!((*p).rloc_released).write(false);
             let inst = &mut *p;
             inst.restore_boot_identity();
+            // The interface starts down: the receiver stays off until
+            // `ip6_set_enabled(true)` (OT `MeshForwarder::Stop`).
+            inst.core.mac.set_rx_on_when_idle(false);
             inst
         }
     }
