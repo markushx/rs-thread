@@ -13,7 +13,7 @@ categories.workspace = true
 readme = "../../README.md"
 
 [features]
-default = ["ftd", "bbr", "bbr-server", "border-router", "commissioner", "border-agent", "scan-servers", "srp-client", "dns-client", "link-metrics", "csl", "ping"]
+default = ["ftd", "joiner", "bbr", "bbr-server", "border-router", "commissioner", "border-agent", "scan-servers", "srp-client", "dns-client", "link-metrics", "csl", "ping"]
 ftd = ["rs-thread-mle/ftd", "rs-thread-mesh/ftd", "rs-thread-meshcop/ftd"]
 # Thread 1.2 Backbone Router client glue: Domain Unicast Address (DUA) and
 # Multicast Listener Registration (MLR). An end device without a Backbone
@@ -22,6 +22,11 @@ bbr = ["rs-thread-mesh/bbr"]
 # The Thread 1.2 Backbone Router role of this device (BBR service, answering
 # DUA and MLR registrations).
 bbr-server = ["ftd", "bbr"]
+# The Joiner (OT `OPENTHREAD_CONFIG_JOINER_ENABLE`): joining with a PSKd over
+# DTLS / EC-JPAKE (`joiner_*`, `Event::Joiner*`). Off when the dataset comes
+# another way (Matter BLE commissioning, preset dataset): about 18 kB flash
+# and 7 kB RAM. The Joiner Router of an FTD does not need it.
+joiner = ["rs-thread-meshcop/joiner"]
 commissioner = ["ftd", "rs-thread-meshcop/commissioner"]
 border-agent = ["commissioner", "rs-thread-meshcop/border-agent"]
 tcat = ["rs-thread-meshcop/tcat"]

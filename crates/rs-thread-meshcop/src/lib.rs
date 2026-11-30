@@ -8,12 +8,13 @@
 //! The MeshCoP TLVs, Operational Datasets and their distribution, the
 //! leader's commissioner session state, Discovery, Energy Scan, PAN ID
 //! Query and Announce Begin, and the commissioning roles that run DTLS
-//! (`rs-thread-dtls`, EC-JPAKE): the [`joiner`] and the Joiner Router
+//! (`rs-thread-dtls`, EC-JPAKE): the `joiner` and the Joiner Router
 //! relay (`joiner_router`, feature `ftd`), the Commissioner
 //! (`commissioner`, feature `commissioner`) and the Border Agent with the
 //! external Commissioner's client (`border_agent`, feature
-//! `border-agent`). All three features are on by default; a joiner-only
-//! end device builds with `default-features = false`. The Border Agent
+//! `border-agent`). The Joiner is feature `joiner`. All four features are on by
+//! default; a joiner-only end device builds with `default-features = false,
+//! features = ["joiner"]`. The Border Agent
 //! also accepts an ephemeral PSKc ([`epskc`]) on a second listener; its
 //! DNS-SD services are published by the platform through a hook (the TXT
 //! record contents of the MeshCoP service are not built here).
@@ -58,7 +59,7 @@
 //!   Administration One-Time Passcode with Verhoeff check digit).
 //! - [`secure`]: link-layer security classes of commissioning traffic and
 //!   the DTLS / CoAP glue.
-//! - [`joiner`]: the Joiner (discovery, DTLS with the PSKd, JOIN_FIN,
+//! - `joiner` (feature `joiner`): the Joiner (discovery, DTLS with the PSKd, JOIN_FIN,
 //!   Joiner Entrust under the KEK).
 //! - `joiner_router` (feature `ftd`): the Joiner UDP port, Relay Receive /
 //!   Transmit and the delayed Joiner Entrust.
@@ -84,6 +85,7 @@ pub mod dataset;
 pub mod discovery;
 #[cfg(feature = "border-agent")]
 pub mod epskc;
+#[cfg(feature = "joiner")]
 pub mod joiner;
 #[cfg(feature = "ftd")]
 pub mod joiner_router;
@@ -102,25 +104,25 @@ pub mod tlv;
 #[cfg(feature = "ftd")]
 pub mod updater;
 
-#[cfg(all(test, feature = "border-agent"))]
+#[cfg(all(test, feature = "border-agent", feature = "joiner"))]
 mod border_agent_tests;
-#[cfg(all(test, feature = "commissioner"))]
+#[cfg(all(test, feature = "commissioner", feature = "joiner"))]
 mod commissioner_tests;
-#[cfg(all(test, feature = "border-agent"))]
+#[cfg(all(test, feature = "border-agent", feature = "joiner"))]
 mod commissioning_sim_tests;
 #[cfg(test)]
 mod dataset_tests;
 #[cfg(test)]
 mod dataset_vector_tests;
-#[cfg(all(test, feature = "commissioner"))]
+#[cfg(all(test, feature = "commissioner", feature = "joiner"))]
 mod joiner_fx;
 #[cfg(all(test, feature = "ftd"))]
 mod joiner_router_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "joiner"))]
 mod joiner_tests;
 #[cfg(all(test, feature = "ftd"))]
 mod net_sim;
-#[cfg(all(test, feature = "border-agent"))]
+#[cfg(all(test, feature = "border-agent", feature = "joiner"))]
 mod net_sim_commissioning;
 #[cfg(test)]
 mod scan_tests;

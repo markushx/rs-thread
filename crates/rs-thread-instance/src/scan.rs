@@ -13,7 +13,6 @@ use rs_thread_core::time::{Duration, Instant};
 use rs_thread_core::types::Rloc16;
 use rs_thread_core::{Error, Result};
 use rs_thread_meshcop::discovery::{DiscoverScanner, ScanStep, build_request_tlv};
-use rs_thread_meshcop::joiner::JoinerState;
 use rs_thread_platform::SettingsStore;
 
 use crate::{Event, Instance, InstanceCrypto};
@@ -102,7 +101,7 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         joiner: bool,
         now: Instant,
     ) -> Result<()> {
-        if !self.ip6_enabled || self.cm.joiner.state() != JoinerState::Idle {
+        if !self.ip6_enabled || !self.joiner_idle() {
             return Err(Error::InvalidState);
         }
         self.scan

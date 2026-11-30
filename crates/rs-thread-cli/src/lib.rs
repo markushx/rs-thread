@@ -37,11 +37,11 @@ mod dataset;
 mod diag;
 #[cfg(feature = "dns")]
 mod dns;
-#[cfg(feature = "joiner")]
 #[cfg(feature = "factory-diag")]
 mod factorydiag;
 #[cfg(feature = "history")]
 mod history;
+#[cfg(feature = "joiner")]
 mod joiner;
 #[cfg(feature = "linkmetrics")]
 mod linkmetrics;

@@ -35,6 +35,7 @@ use rs_thread_instance::{
 use rs_thread_instance::{DiscoverResult, InstanceCrypto};
 #[cfg(feature = "srp-client")]
 use rs_thread_instance::{ItemState, ServiceId};
+#[cfg(feature = "joiner")]
 use rs_thread_meshcop::joiner::JoinerConfig;
 use rs_thread_platform::{Clock, SettingsStore};
 
@@ -55,8 +56,11 @@ pub enum DnsClientError {
     Failed(DnsError),
 }
 
+/// Runs the closure on drop (cancels a request whose future was dropped).
+#[cfg(any(feature = "joiner", feature = "dns-client"))]
 struct OnDrop<F: FnMut()>(Option<F>);
 
+#[cfg(any(feature = "joiner", feature = "dns-client"))]
 impl<F: FnMut()> Drop for OnDrop<F> {
     fn drop(&mut self) {
         if let Some(f) = &mut self.0 {
@@ -132,6 +136,7 @@ where
     /// Join a Thread network as a Joiner (see [`Instance::joiner_start`]) and
     /// wait for the result. `Ok` means the credentials are the Active Dataset
     /// and Thread was started. Dropping the future stops joining.
+    #[cfg(feature = "joiner")]
     pub async fn joiner_start(
         &self,
         pskd: &str,

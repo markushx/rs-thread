@@ -127,6 +127,7 @@ pub use rs_thread_instance::ServiceId;
 #[cfg(feature = "dns-client")]
 pub use rs_thread_instance::{DnsError, QueryConfig, ResolvedAddresses, ResolvedService};
 pub use rs_thread_instance::{Event, Instance};
+#[cfg(feature = "joiner")]
 pub use rs_thread_meshcop::joiner::JoinerConfig;
 pub use state::{EVENT_QUEUE_LEN, Resources, RsThread, WAITERS};
 pub use udp::UdpSocket;

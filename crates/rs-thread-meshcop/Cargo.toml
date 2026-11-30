@@ -14,9 +14,12 @@ readme = "../../README.md"
 
 [features]
 # Leader / router side: dataset leader handlers, commissioner session state.
-# The Joiner (DTLS client, Joiner Entrust) is always built; a joiner-only
-# end device uses `default-features = false`.
-default = ["ftd", "commissioner", "border-agent"]
+default = ["ftd", "joiner", "commissioner", "border-agent"]
+# The Joiner (DTLS client with EC-JPAKE, Joiner Entrust): joining a Thread
+# network with a PSKd. A device that gets its dataset another way (Matter
+# commissioning over BLE, a preset dataset) leaves it off: about 18 kB flash
+# and 7 kB RAM of an `Instance`.
+joiner = []
 ftd = ["rs-thread-mle/ftd", "rs-thread-mesh/ftd"]
 # The Commissioner (on-mesh, and the core of an external Commissioner).
 commissioner = ["ftd", "rs-thread-dtls/dtls-server"]

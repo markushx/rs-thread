@@ -6,6 +6,11 @@
 //! `rs_thread_dtls::coaps::Coaps`) because the ciphertext does not always
 //! travel on a UDP socket: the Commissioner's records to a Joiner are
 //! carried in Relay Transmit TMF messages.
+// Used by the DTLS roles (Joiner, Commissioner) only.
+#![cfg_attr(
+    not(any(feature = "joiner", feature = "commissioner")),
+    allow(dead_code)
+)]
 
 use rand_core::CryptoRng;
 use rs_thread_coap::endpoint::{Peer, SendOpts, Transport};
