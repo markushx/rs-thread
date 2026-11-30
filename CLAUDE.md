@@ -51,9 +51,11 @@ cd examples/nrf52840-leader
 PATH="$SHIM:$PATH" cargo run --release       # build, flash, stream defmt/RTT
 ```
 
-The C driver is built once per target directory; the first build also fetches
-~1 GB of nrfxlib/nrfx/CMSIS sources. See `crates/rs-thread-nrf/src/lib.rs` for
-the full backend notes.
+The C driver is built once per target directory. `nrf-802154-sys` 0.2.0
+vendors its sources (~39 MB: Nordic `nrf_802154` + nrfx + the 802.15.4
+service-layer libs, ARM CMSIS), so there is no large git fetch — the nrf52840
+build links only `libnrf-802154-sl.a` (~53 KB) plus the nrf52840 MDK/CMSIS
+headers. See `crates/rs-thread-nrf/src/lib.rs` for the full backend notes.
 
 ## Links
 

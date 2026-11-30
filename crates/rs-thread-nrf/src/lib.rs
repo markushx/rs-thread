@@ -111,8 +111,10 @@
 //! # Build requirements of `radio-nrf802154`
 //!
 //! `clang` (target `thumbv7em-none-eabihf`), `cmake` and Rust 1.93 or newer.
-//! The first build fetches the nrfxlib, nrfx and CMSIS sources that
-//! `nrf-802154-sys` builds against (about 1 GB). On macOS, Apple's
+//! `nrf-802154-sys` 0.2.0 vendors its sources (~39 MB: Nordic `nrf_802154` +
+//! nrfx + the 802.15.4 service-layer libs, ARM CMSIS), so there is no large
+//! git fetch; the nrf52840 build links only `libnrf-802154-sl.a` (~53 KB).
+//! On macOS, Apple's
 //! `ar` silently drops ELF objects and the driver archive comes out empty (the
 //! link then fails with undefined `nrf_802154_*` symbols): put `llvm-ar`
 //! (`rustup component add llvm-tools`) as `ar`, a no-op as `ranlib` and a
