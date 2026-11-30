@@ -33,6 +33,10 @@ The `radio-nrf802154` backend of `rs-thread-nrf` (the default of the
 
 - the `thumbv7em-none-eabihf` target, `clang`, `cmake`, Rust 1.93+, and
   `probe-rs` to flash (the examples' `cargo run` runner);
+- `flip-link` (`cargo install flip-link`) for `nrf52840-light`: its
+  `.cargo/config.toml` uses it as the linker so a stack overflow faults
+  cleanly instead of corrupting memory. The deep Matter BLE-commissioning
+  (PASE/CASE) call stack needs it — without it the light crashes mid-commission;
 - on **macOS**, an `llvm-ar` shim. Apple's `/usr/bin/ar` silently drops the
   ELF objects the cross-compiled driver produces, so the archive links empty
   and the final link fails with undefined `nrf_802154_*` symbols. CMake takes
