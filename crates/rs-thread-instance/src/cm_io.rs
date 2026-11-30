@@ -1,14 +1,21 @@
 //! The link-level I/O of the Joiner and the Joiner Router: unsecured and
 //! key ID mode 0 (KEK) datagrams, the KEK in the MAC, the Joiner UDP port.
+// An end device without the Joiner has neither role: nothing uses this.
+#![cfg_attr(not(any(feature = "joiner", feature = "ftd")), allow(dead_code))]
 
 use core::net::Ipv6Addr;
 
+#[cfg(feature = "joiner")]
 use heapless::{Deque, Vec};
 use rs_thread_coap::endpoint::Peer;
 use rs_thread_core::crypto::CryptoBackend;
-use rs_thread_core::types::{ExtAddress, Kek, LinkSecurity, PanId, ipv6};
+#[cfg(feature = "joiner")]
+use rs_thread_core::types::PanId;
+use rs_thread_core::types::{ExtAddress, Kek, LinkSecurity, ipv6};
 use rs_thread_core::{Error, Result};
+#[cfg(feature = "joiner")]
 use rs_thread_meshcop::dataset::Dataset;
+#[cfg(feature = "joiner")]
 use rs_thread_meshcop::joiner::{JoinerEvent, JoinerIo};
 #[cfg(feature = "ftd")]
 use rs_thread_meshcop::joiner_router::JoinerRouterIo;
@@ -25,6 +32,7 @@ pub(crate) const JOINER_RECEIVER: ReceiverId = ReceiverId(2);
 // No allocator: the dataset (wiped on drop) is kept inline.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
+#[cfg(feature = "joiner")]
 pub(crate) enum JoinerAction {
     Discovery(u8, u16, Vec<u8, 16>),
     Save(Dataset),
@@ -34,6 +42,7 @@ pub(crate) enum JoinerAction {
 /// [`JoinerIo`] / [`JoinerRouterIo`] over disjoint parts of the instance.
 pub(crate) struct LinkIo<'a, C: CryptoBackend> {
     pub mac: &'a mut StackMac<C>,
+    #[cfg(feature = "joiner")]
     pub ip6: &'a mut crate::stack::StackIp6,
     pub ext: &'a mut ExtAddress,
     pub out: &'a mut Outbox,
@@ -42,6 +51,7 @@ pub(crate) struct LinkIo<'a, C: CryptoBackend> {
     pub joiner_port: &'a mut Option<u16>,
     /// Highest key ID mode 0 frame counter accepted under the current KEK.
     pub kek_rx_fc: &'a mut Option<u32>,
+    #[cfg(feature = "joiner")]
     pub actions: &'a mut Deque<JoinerAction, 4>,
 }
 
@@ -88,6 +98,7 @@ impl<C: CryptoBackend> LinkIo<'_, C> {
         *self.kek_rx_fc = None;
     }
 
+    #[cfg(feature = "joiner")]
     fn act(&mut self, a: JoinerAction) {
         if self.actions.is_full() {
             let _ = self.actions.pop_front();
@@ -96,6 +107,7 @@ impl<C: CryptoBackend> LinkIo<'_, C> {
     }
 }
 
+#[cfg(feature = "joiner")]
 impl<C: CryptoBackend> JoinerIo for LinkIo<'_, C> {
     fn send_discovery_request(&mut self, channel: u8, pan_id: u16, tlv: &[u8]) -> Result<()> {
         let v = Vec::from_slice(tlv).map_err(|_| Error::NoBufs)?;

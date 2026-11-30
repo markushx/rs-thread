@@ -157,7 +157,7 @@ impl<C: CryptoBackend> FrameSink for MacSink<'_, C> {
     fn dest_unreachable(&mut self, _invoking: &[u8]) {}
 }
 
-#[cfg(all(test, feature = "ftd"))]
+#[cfg(all(test, feature = "ftd", feature = "csl"))]
 pub(crate) fn sink_for_tests<S, C: CryptoBackend, R>(
     core: &mut crate::stack::Core<S, C, R>,
 ) -> MacSink<'_, C> {
@@ -413,6 +413,7 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         self.sync_src_match();
     }
 
+    #[cfg(feature = "ftd")]
     #[cfg(not(feature = "csl"))]
     #[cfg_attr(not(feature = "link-metrics"), allow(unused_variables))]
     fn handle_poll(&mut self, now: Instant, src: Address, link: Option<(Option<u8>, Option<i8>)>) {

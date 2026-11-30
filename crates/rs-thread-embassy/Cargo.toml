@@ -13,13 +13,15 @@ categories.workspace = true
 readme = "../../README.md"
 
 [features]
-default = ["ftd", "bbr", "border-router", "commissioner", "border-agent", "srp-client", "dns-client", "ping", "csl", "link-metrics"]
+default = ["ftd", "joiner", "bbr", "border-router", "commissioner", "border-agent", "srp-client", "dns-client", "ping", "csl", "link-metrics"]
 ftd = ["rs-thread-instance/ftd"]
 # Thread 1.2 Backbone Router client glue (DUA, MLR). An end device without
 # a Backbone Router in its network can disable this.
 bbr = ["rs-thread-instance/bbr"]
 # Network Data publisher and DHCPv6 (prefix / route / DNS-SRP publishing).
 border-router = ["rs-thread-instance/border-router"]
+# The Joiner (`RsThread::joiner_start`, PSKd commissioning over DTLS).
+joiner = ["rs-thread-instance/joiner", "rs-thread-meshcop/joiner"]
 commissioner = ["ftd", "rs-thread-instance/commissioner"]
 border-agent = ["commissioner", "rs-thread-instance/border-agent"]
 # The SRP client and the DNS client of the instance (OT
@@ -30,7 +32,6 @@ ping = ["rs-thread-instance/ping"]
 csl = ["rs-thread-instance/csl"]
 link-metrics = ["rs-thread-instance/link-metrics"]
 edge-nal = ["dep:edge-nal"]
-openthread-compat = ["dep:bitflags"]
 defmt = ["dep:defmt", "rs-thread-core/defmt", "rs-thread-platform/defmt", "rs-thread-mac/defmt", "rs-thread-net/defmt", "rs-thread-mle/defmt", "rs-thread-mesh/defmt", "rs-thread-meshcop/defmt", "rs-thread-instance/defmt"]
 log = ["dep:log", "rs-thread-core/log", "rs-thread-platform/log", "rs-thread-mac/log", "rs-thread-net/log", "rs-thread-mle/log", "rs-thread-mesh/log", "rs-thread-meshcop/log", "rs-thread-instance/log"]
 
@@ -48,13 +49,12 @@ embassy-futures = { workspace = true }
 heapless = { workspace = true }
 rand_core = { workspace = true }
 edge-nal = { version = "0.7", default-features = false, optional = true }
-bitflags = { workspace = true, optional = true }
 defmt = { workspace = true, optional = true }
 log = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Enables the `edge-nal` feature for the tests (feature unification).
-rs-thread-embassy = { path = ".", features = ["edge-nal", "openthread-compat"] }
+rs-thread-embassy = { path = ".", features = ["edge-nal"] }
 rs-thread-sim = { workspace = true, features = ["testing", "ftd"] }
 rs-thread-dns = { workspace = true, features = ["srp-client", "dns-client"] }
 

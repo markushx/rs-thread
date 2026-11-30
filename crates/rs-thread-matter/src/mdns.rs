@@ -23,7 +23,9 @@
 //! are unused; `ipv6` only ranks resolved peer addresses.
 
 use core::fmt::Write as _;
-use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+#[cfg(feature = "dns-client")]
+use core::net::IpAddr;
+use core::net::{Ipv4Addr, Ipv6Addr};
 
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use heapless::{String, Vec};
@@ -33,17 +35,28 @@ use rs_matter::crypto::Crypto;
 use rs_matter::error::{Error, ErrorCode};
 use rs_matter::stack::mdns::Mdns;
 use rs_matter::stack::net::NetStack;
+use rs_matter::transport::network::MatterLocalService;
+#[cfg(feature = "dns-client")]
+use rs_matter::transport::network::MatterRemoteService;
+#[cfg(feature = "dns-client")]
 use rs_matter::transport::network::mdns::{DottedName, MdnsBrowseQuery, MdnsRemoteService};
-use rs_matter::transport::network::{MatterLocalService, MatterRemoteService};
-use rs_matter::utils::futures::{Coalesce, select, select3};
+#[cfg(feature = "dns-client")]
+use rs_matter::utils::futures::Coalesce;
+use rs_matter::utils::futures::select;
 use rs_matter::utils::timers::{Duration, Timer};
-use rs_thread_dns::rdata::{TxtEntry, TxtIter};
-use rs_thread_embassy::{DnsClientError, ResolvedService, RsThread, ServiceId};
+use rs_thread_dns::rdata::TxtEntry;
+#[cfg(feature = "dns-client")]
+use rs_thread_dns::rdata::TxtIter;
+#[cfg(feature = "dns-client")]
+use rs_thread_embassy::{DnsClientError, ResolvedService};
+use rs_thread_embassy::{RsThread, ServiceId};
 use rs_thread_instance::{InstanceCrypto, SRP_SERVICES, ServiceConfig, SrpError};
 use rs_thread_platform::{Clock, SettingsStore};
 
 use crate::error::map_err;
-use crate::fmt::{log_debug, log_warn};
+#[cfg(feature = "dns-client")]
+use crate::fmt::log_debug;
+use crate::fmt::log_warn;
 
 /// Services registered at once (the SRP client slots of the `Instance`, see
 /// [`SRP_SERVICES`]): the commissionable service plus one operational service
@@ -54,8 +67,10 @@ pub const MAX_SERVICES: usize = SRP_SERVICES;
 pub const DOMAIN: &str = "default.service.arpa";
 
 /// Longest service type with subtype, e.g. `_L1234._sub._matterc._udp`.
+#[cfg(feature = "dns-client")]
 const MAX_SERVICE_TYPE: usize = 64;
 /// Longest DNS-SD name used for a query (instance + service + domain).
+#[cfg(feature = "dns-client")]
 const MAX_NAME: usize = 128;
 /// Delay before a failed resolve / browse is retried while rs-matter still
 /// waits for it.
@@ -273,6 +288,7 @@ where
     }
 }
 
+#[cfg(feature = "dns-client")]
 /// The DNS-SD service type of a query: `<subtype>._sub.<type>` or `<type>`.
 fn browse_service_type(query: &MdnsBrowseQuery, out: &mut String<MAX_SERVICE_TYPE>) {
     let mut t: String<64> = String::new();
@@ -281,6 +297,7 @@ fn browse_service_type(query: &MdnsBrowseQuery, out: &mut String<MAX_SERVICE_TYP
     let _ = out.push_str(&t);
 }
 
+#[cfg(feature = "dns-client")]
 /// `<instance>.<service>.<domain>` (the full DNS-SD name of a resolved
 /// service) and the `.local` instance name rs-matter matches against.
 fn remote_names(
@@ -304,6 +321,7 @@ fn remote_names(
     let _ = write!(local, "{}.{}.local", instance, svc.service_type());
 }
 
+#[cfg(feature = "dns-client")]
 /// Deposit a resolved service as an mDNS answer.
 fn deposit<F>(resolved: &ResolvedService, local_name: &str, local_ipv6: &[Ipv6Addr], f: F)
 where
@@ -365,7 +383,6 @@ where
     {
         self.start_host(mac)?;
         let ot = self.ot;
-        let responder = matter.transport().mdns_responder();
         let guard = RemoveOnDrop(self);
 
         let advertise = async {
@@ -396,80 +413,108 @@ where
             }
         };
 
-        let resolve = async {
-            let mut instance: String<MAX_NAME> = String::new();
-            let mut local: String<MAX_NAME> = String::new();
-            let mut service: String<MAX_SERVICE_TYPE> = String::new();
-            loop {
-                let svc = responder.wait_resolve_request().await;
-                remote_names(&svc, &mut instance, &mut local);
-                service.clear();
-                let _ = write!(service, "{}.{}", svc.service_type(), DOMAIN);
-                while matter.transport().mdns_resolve_in_flight() {
-                    match ot.dns_resolve_service(&instance, &service, None).await {
-                        Ok(r) => {
-                            deposit(&r, &local, ipv6, |answer| {
-                                matter.transport().try_deposit_mdns_resolve(answer, ipv6);
-                            });
-                            break;
-                        }
-                        Err(e) => {
-                            log_debug!("DNS-SD resolve of {} failed: {:?}", instance, e);
-                            Timer::after(Duration::from_millis(RETRY_MS)).await;
-                        }
+        #[cfg(feature = "dns-client")]
+        return select(advertise, discover(ot, matter, ipv6))
+            .coalesce()
+            .await;
+        #[cfg(not(feature = "dns-client"))]
+        {
+            // rs-matter's resolve / browse requests stay unanswered and
+            // time out; a responder-only device makes none.
+            let _ = ipv6;
+            advertise.await
+        }
+    }
+}
+
+/// Answer rs-matter's resolve and browse requests with the DNS-SD client.
+#[cfg(feature = "dns-client")]
+async fn discover<M, K, S, C, R>(
+    ot: RsThread<'_, M, K, S, C, R>,
+    matter: &Matter<'_>,
+    ipv6: &[Ipv6Addr],
+) -> Result<(), Error>
+where
+    M: RawMutex,
+    K: Clock,
+    S: SettingsStore,
+    C: InstanceCrypto,
+    R: Rng + CryptoRng,
+{
+    let responder = matter.transport().mdns_responder();
+    let resolve = async {
+        let mut instance: String<MAX_NAME> = String::new();
+        let mut local: String<MAX_NAME> = String::new();
+        let mut service: String<MAX_SERVICE_TYPE> = String::new();
+        loop {
+            let svc = responder.wait_resolve_request().await;
+            remote_names(&svc, &mut instance, &mut local);
+            service.clear();
+            let _ = write!(service, "{}.{}", svc.service_type(), DOMAIN);
+            while matter.transport().mdns_resolve_in_flight() {
+                match ot.dns_resolve_service(&instance, &service, None).await {
+                    Ok(r) => {
+                        deposit(&r, &local, ipv6, |answer| {
+                            matter.transport().try_deposit_mdns_resolve(answer, ipv6);
+                        });
+                        break;
+                    }
+                    Err(e) => {
+                        log_debug!("DNS-SD resolve of {} failed: {:?}", instance, e);
+                        Timer::after(Duration::from_millis(RETRY_MS)).await;
                     }
                 }
             }
-        };
+        }
+    };
 
-        let browse = async {
-            let mut service: String<MAX_SERVICE_TYPE> = String::new();
-            let mut name: String<MAX_NAME> = String::new();
-            let mut local: String<MAX_NAME> = String::new();
-            loop {
-                let query = responder.wait_browse_request().await;
-                browse_service_type(&query, &mut service);
-                name.clear();
-                let _ = write!(name, "{}.{}", service, DOMAIN);
-                while matter.transport().mdns_browse_in_flight() {
-                    let r = ot.dns_browse(&name, None).await;
-                    let instances = match r {
-                        Ok(i) => i,
-                        Err(DnsClientError::Failed(e)) => {
-                            log_debug!("DNS-SD browse of {} failed: {:?}", name, e);
-                            Timer::after(Duration::from_millis(RETRY_MS)).await;
-                            continue;
-                        }
-                        Err(e) => {
-                            log_debug!("DNS-SD browse of {} failed: {:?}", name, e);
-                            Timer::after(Duration::from_millis(RETRY_MS)).await;
-                            continue;
+    let browse = async {
+        let mut service: String<MAX_SERVICE_TYPE> = String::new();
+        let mut name: String<MAX_NAME> = String::new();
+        let mut local: String<MAX_NAME> = String::new();
+        loop {
+            let query = responder.wait_browse_request().await;
+            browse_service_type(&query, &mut service);
+            name.clear();
+            let _ = write!(name, "{}.{}", service, DOMAIN);
+            while matter.transport().mdns_browse_in_flight() {
+                let r = ot.dns_browse(&name, None).await;
+                let instances = match r {
+                    Ok(i) => i,
+                    Err(DnsClientError::Failed(e)) => {
+                        log_debug!("DNS-SD browse of {} failed: {:?}", name, e);
+                        Timer::after(Duration::from_millis(RETRY_MS)).await;
+                        continue;
+                    }
+                    Err(e) => {
+                        log_debug!("DNS-SD browse of {} failed: {:?}", name, e);
+                        Timer::after(Duration::from_millis(RETRY_MS)).await;
+                        continue;
+                    }
+                };
+                for inst in &instances {
+                    local.clear();
+                    let _ = write!(local, "{}.{}.local", inst.label, query.base_service_type());
+                    let resolved = match &inst.info {
+                        Some(info) => Some(info.clone()),
+                        None => {
+                            let mut base: String<MAX_SERVICE_TYPE> = String::new();
+                            let _ = write!(base, "{}.{}", query.base_service_type(), DOMAIN);
+                            ot.dns_resolve_service(&inst.label, &base, None).await.ok()
                         }
                     };
-                    for inst in &instances {
-                        local.clear();
-                        let _ = write!(local, "{}.{}.local", inst.label, query.base_service_type());
-                        let resolved = match &inst.info {
-                            Some(info) => Some(info.clone()),
-                            None => {
-                                let mut base: String<MAX_SERVICE_TYPE> = String::new();
-                                let _ = write!(base, "{}.{}", query.base_service_type(), DOMAIN);
-                                ot.dns_resolve_service(&inst.label, &base, None).await.ok()
-                            }
-                        };
-                        if let Some(r) = resolved {
-                            deposit(&r, &local, ipv6, |answer| {
-                                matter.transport().try_deposit_mdns_browse(answer);
-                            });
-                        }
+                    if let Some(r) = resolved {
+                        deposit(&r, &local, ipv6, |answer| {
+                            matter.transport().try_deposit_mdns_browse(answer);
+                        });
                     }
-                    // One pass answers the window; rs-matter ends the browse
-                    // when its window closes.
-                    break;
                 }
+                // One pass answers the window; rs-matter ends the browse
+                // when its window closes.
+                break;
             }
-        };
+        }
+    };
 
-        select3(advertise, resolve, browse).coalesce().await
-    }
+    select(resolve, browse).coalesce().await
 }

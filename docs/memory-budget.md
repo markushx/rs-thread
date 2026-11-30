@@ -96,6 +96,8 @@ no measurement has been taken yet — these are estimates pending a DK build.
 | Feature | Crates gated | What it removes when disabled |
 |---|---|---|
 | `ping` | `rs-thread-instance`, `rs-thread-embassy` | ICMPv6 echo-request sender, `PingReply` queue, embassy `ping_seq` field; saves about 200 B |
+| `joiner` | `rs-thread-meshcop`, `rs-thread-instance`, `rs-thread-embassy` | The Joiner (DTLS client, EC-JPAKE, Joiner Entrust) and its queues; measured on the DK firmware: light -55.9 kB flash with `dns-client` below, about 7.8 kB RAM of the `Instance` (see `docs/flash-ram-analysis.md`) |
+| `dns-client` (of `rs-thread-matter`) | `rs-thread-matter` | DNS-SD resolve / browse for rs-matter; a responder-only light leaves it off: about 7.7 kB RAM of the `Instance` |
 | `dtls-server` | `rs-thread-dtls`, enabled by `commissioner` | DTLS 1.2 server role: `Session::server()`, HVR / cookie path, server handshake methods; saves about 2 kB of flash (server flight builders) |
 | `border-agent` | `rs-thread-meshcop` (via `commissioner`) | ePSKc module; already gated by `commissioner` in the firmware |
 | `csl` | `rs-thread-instance`, `rs-thread-embassy` | CSL accuracy fields in MLE, `SetCsl`/`ReceiveAt` radio actions; saves about 300–500 B |
@@ -125,7 +127,8 @@ into production images unless explicitly added.
 Measured on the nRF52840 DK with both radio backends: `cargo build --release` of the leader firmware
 (`opt-level = "s"`, fat LTO, `panic = "abort"`, rustc 1.95), `Instance` with the
 `ftd` feature only (no commissioner / border agent), soft crypto (including
-the ECDSA / EC-JPAKE code `rs-thread-instance` always pulls in), a 4096-byte
+the ECDSA / EC-JPAKE code `rs-thread-instance` pulled in before the `joiner`
+feature), a 4096-byte
 `RamSettings`, defmt over RTT.
 
 | Section | `radio-embassy` | `radio-nrf802154` (default) |

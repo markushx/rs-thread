@@ -48,7 +48,7 @@ linkmetrics = ["rs-thread-instance/link-metrics-manager"]
 # `commissioner`, `joiner`.
 commissioning = ["ftd", "joiner", "rs-thread-instance/commissioner"]
 # `joiner` (also on the MTD build).
-joiner = []
+joiner = ["rs-thread-instance/joiner"]
 # Answer the Commissioner's Announce Begin, Energy Scan and PAN ID Query
 # requests (also on the MTD build).
 scan-servers = ["rs-thread-instance/scan-servers"]

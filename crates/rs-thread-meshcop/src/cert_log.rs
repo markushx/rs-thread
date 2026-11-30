@@ -4,6 +4,11 @@
 //! and JOIN_ENT exchange. With feature `cert-log` every message goes to the
 //! `log` crate with target `TARGET`; without it the calls compile to
 //! nothing.
+// Used by the DTLS roles (Joiner, Commissioner) only.
+#![cfg_attr(
+    not(any(feature = "joiner", feature = "commissioner")),
+    allow(dead_code)
+)]
 
 /// `log` target of the trace records.
 #[cfg(feature = "cert-log")]

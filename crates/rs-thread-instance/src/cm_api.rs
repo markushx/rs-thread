@@ -3,19 +3,25 @@
 //! (`otBorderAgent*`).
 
 use rand_core::{CryptoRng, Rng};
+#[cfg(any(feature = "joiner", feature = "commissioner"))]
 use rs_thread_core::time::Instant;
+#[cfg(any(feature = "joiner", feature = "commissioner"))]
 use rs_thread_core::{Error, Result};
+#[cfg(feature = "joiner")]
 use rs_thread_meshcop::joiner::{JoinerConfig, JoinerState};
+#[cfg(feature = "joiner")]
 use rs_thread_meshcop::steering::JoinerDiscerner;
+#[cfg(feature = "joiner")]
 use rs_thread_mle::Role;
 use rs_thread_platform::SettingsStore;
 
+#[cfg(feature = "joiner")]
 use crate::cm_glue::link_io;
 use crate::{Instance, InstanceCrypto};
 
+/// The Joiner (feature `joiner`).
+#[cfg(feature = "joiner")]
 impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> {
-    // ------------------------------------------------------------ joiner
-
     /// Start joining (OT `otJoinerStart`): discover Joiner Routers on
     /// `scan_channels` (bit `n` = channel `n`, `0` = all page 0 channels),
     /// run EC-JPAKE with `pskd` through the best one, send JOIN_FIN with
@@ -85,7 +91,9 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
             None => self.cm.joiner.clear_discerner(),
         }
     }
+}
 
+impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> {
     // ------------------------------------------------------------ commissioner
 
     /// Become the on-mesh Commissioner (OT `otCommissionerStart`):

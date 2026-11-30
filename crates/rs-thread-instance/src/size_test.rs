@@ -67,6 +67,7 @@ fn instance_size_breakdown() {
     row("cm", &i.cm);
     #[cfg(feature = "ftd")]
     row("solicit", &i.solicit);
+    #[cfg(feature = "ping")]
     row("ping", &i.ping);
     let c = &i.core;
     row("core.mac", &c.mac);
@@ -78,6 +79,7 @@ fn instance_size_breakdown() {
     row("core.mle_out", &c.mle_out);
     row("core.mactx", &c.mactx);
     row("core.events", &c.events);
+    #[cfg(feature = "joiner")]
     row("cm.joiner", &i.cm.joiner);
     #[cfg(feature = "commissioner")]
     row("cm.comm", &i.cm.comm);
