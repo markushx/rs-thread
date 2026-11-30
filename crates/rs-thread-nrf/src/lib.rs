@@ -66,7 +66,7 @@
 //! secured enhanced ACKs) and `ENERGY_SCAN`. The driver does not retransmit
 //! (`TRANSMIT_RETRIES` is not reported), so the MAC keeps the retry loop and
 //! `SoftMacNeeds` is `RETRANSMIT` only. The mapping is ported from
-//! `nrf_802154::OpenThreadRadio`, without the esp-rs `openthread` crate.
+//! `nrf_802154::Radio`, without the esp-rs `openthread` crate.
 //!
 //! MPSL (clocks, timeslots, BLE coexistence) must be initialised before the
 //! radio: `init_mpsl` with the 32.768 kHz crystal as LF clock source (the
@@ -83,8 +83,8 @@
 //!
 //! The project's goal is pure Rust; `radio-nrf802154` is the exception and
 //! stays behind its feature (nothing below is linked with `radio-embassy`).
-//! Checked against the crate sources (`nrf-802154` commit 012c01c,
-//! `nrf-802154-sys` 0.1.0, `nrf-mpsl-sys` 0.3.0):
+//! Checked against the crate sources (`nrf-802154` 0.2.0,
+//! `nrf-802154-sys` 0.2.0, `nrf-mpsl-sys` 0.3.0):
 //!
 //! - The Rust crates `nrf-802154`, `nrf-802154-sys`, `nrf-mpsl` and
 //!   `nrf-mpsl-sys`'s Rust part: MIT OR Apache-2.0.
@@ -111,8 +111,8 @@
 //! # Build requirements of `radio-nrf802154`
 //!
 //! `clang` (target `thumbv7em-none-eabihf`), `cmake` and Rust 1.93 or newer.
-//! The first build fetches the git submodules of `nrf-802154` (about 1 GB of
-//! nrfxlib, nrfx and CMSIS history) into cargo's git cache. On macOS, Apple's
+//! The first build fetches the nrfxlib, nrfx and CMSIS sources that
+//! `nrf-802154-sys` builds against (about 1 GB). On macOS, Apple's
 //! `ar` silently drops ELF objects and the driver archive comes out empty (the
 //! link then fails with undefined `nrf_802154_*` symbols): put `llvm-ar`
 //! (`rustup component add llvm-tools`) as `ar`, a no-op as `ranlib` and a

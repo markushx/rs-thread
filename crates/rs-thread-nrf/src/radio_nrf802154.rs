@@ -2,7 +2,7 @@
 //! driver (C) and MPSL (prebuilt library).
 //!
 //! The mapping from the `Radio` trait to the driver is ported from
-//! `nrf_802154::OpenThreadRadio` (sysgrok/nrf-802154, MIT OR Apache-2.0),
+//! `nrf_802154::Radio` (sysgrok/nrf-802154, MIT OR Apache-2.0),
 //! which implements esp-rs/openthread's `Radio` trait, the trait rs-thread's
 //! is modelled on. The esp-rs `openthread` crate itself is not used.
 //!
