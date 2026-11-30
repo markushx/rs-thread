@@ -466,6 +466,16 @@ Reference source: `/Users/markusbecker/src/ot-br-posix` (tag `v2026.11.0`); comp
 
 - [ ] Align with current OpenThread main branch
 - [ ] Align with later Thread versions
+- [x] Flash / RAM analysis of the nRF52840 firmware (`docs/flash-ram-analysis.md`, scripts in `tools/size-analysis/`): no excess monomorphization; `joiner` feature (instance, meshcop, embassy) and `dns-client` feature of `rs-thread-matter`, both off in the firmware (light -55.9 kB flash, -16.2 kB RAM; leader -47.4 kB flash, -8.2 kB RAM); `node` binary of the leader builds again (`ping` feature)
+- [ ] Release profile of the firmware: `opt-level = "z"` (light -87 kB flash, measured), `DEFMT_LOG = "warn"` (-7 kB), `--cfg sha2_backend_soft="compact"` (-7 kB); check on the DK first: PASE / CASE time and MRP retransmissions with the slower crypto, stack high-water
+- [ ] One message buffer pool shared by all queues (OpenThread `NUM_MESSAGE_BUFFERS`) instead of a `BufPool` per queue (six pools, about 12 kB in the light's `Instance`); also removes the per-size copies of the pool code. Obstacle: the view structs borrow the queues as disjoint fields (ADR 0003)
+- [ ] MPL buffered messages: `Mpl<35, 4>` holds 5.4 kB; 2 buffered messages or the shared pool
+- [ ] DNS client result queue stores fixed-size `DnsOutcome` records (4.5 kB); store them compactly or in a pool
+- [ ] Heap of the light (4 kB, `embedded-alloc` for rs-matter's RustCrypto backend): measure the peak during BLE commissioning, shrink to it
+- [ ] Upstream rs-matter: table-driven Thread Network Diagnostics counters (one closure per counter, 34 copies; the cluster is 15.6 kB) and the diagnostics / Time Synchronization clusters optional in the root handler of rs-matter-stack (Time Sync 4.4 kB)
+- [ ] Software MAC paths that are dead with a radio that does them in hardware (`radio-nrf802154`: CSMA-CA, software ACK, frame security; about 5 kB in the leader): the MAC chooses at run time from `SoftMacNeeds`, a feature split would let the Nordic build drop them
+- [ ] Const-generic cores (`BufPool<N, SIZE>`, `coap::Endpoint<..>` capacities) on slices so one copy serves every capacity (~2.5 kB)
+- [ ] Per-crate builds with feature subsets fail (unified workspace builds hide it): `cargo check -p rs-thread-mle --tests` (test-support uses link-metrics / CSL APIs), `-p rs-thread-mac --no-default-features --features csl` (`VendorIe` import), `rs-thread-cli` with single groups (`settings.rs` CSL calls without `csl`, `dns.rs` uses `crate::srp` without `srp`, `netdata.rs` publisher without `border-router`) — so the leader's `cli` firmware does not build with `cli-all`; `rs-thread-embassy --no-default-features --features ftd --tests` (`rs-thread-sim` `RadioAction::SetCsl` / `ReceiveAt` not matched)
 
 ## Milestones
 
