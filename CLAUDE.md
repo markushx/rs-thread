@@ -25,6 +25,36 @@ cargo clippy --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --exclude openthread-sys
 ```
 
+## Building the nRF52840 firmware (Nordic C 802.15.4 driver)
+
+The `radio-nrf802154` backend of `rs-thread-nrf` (the default of the
+`examples/nrf52840-*` firmwares) links Nordic's 802.15.4 driver, which
+`nrf-802154-sys` compiles from C with `clang` and `cmake`. Requirements:
+
+- the `thumbv7em-none-eabihf` target, `clang`, `cmake`, Rust 1.93+, and
+  `probe-rs` to flash (the examples' `cargo run` runner);
+- on **macOS**, an `llvm-ar` shim. Apple's `/usr/bin/ar` silently drops the
+  ELF objects the cross-compiled driver produces, so the archive links empty
+  and the final link fails with undefined `nrf_802154_*` symbols. CMake takes
+  `ar`/`ranlib` from the C compiler's directory, so put all three in one dir
+  and prepend it to `PATH`:
+
+```sh
+rustup component add llvm-tools              # provides llvm-ar
+LLVMAR="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/host: //p')/bin/llvm-ar"
+SHIM="$(mktemp -d)"
+ln -s "$LLVMAR" "$SHIM/ar"                    # llvm-ar keeps ELF objects
+ln -s /usr/bin/clang "$SHIM/clang"           # CMake finds ar next to clang
+printf '#!/bin/sh\nexit 0\n' > "$SHIM/ranlib"; chmod +x "$SHIM/ranlib"
+
+cd examples/nrf52840-leader
+PATH="$SHIM:$PATH" cargo run --release       # build, flash, stream defmt/RTT
+```
+
+The C driver is built once per target directory; the first build also fetches
+~1 GB of nrfxlib/nrfx/CMSIS sources. See `crates/rs-thread-nrf/src/lib.rs` for
+the full backend notes.
+
 ## Links
 
 OpenThread: <https://github.com/openthread/openthread>
