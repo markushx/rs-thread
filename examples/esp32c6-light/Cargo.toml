@@ -1,0 +1,85 @@
+[package]
+name = "esp32c6-light"
+description = "Matter on-off light over rs-thread Thread on the ESP32-C6 (RAM sizing firmware, not a workspace member)"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone: its own target, linker script and lock file.
+[workspace]
+
+[features]
+# BLE commissioning (Matter over BTP): the esp-radio BLE controller (HCI)
+# under trouble-host. An unprovisioned light (nothing stored, no
+# RSTHREAD_DATASET) advertises and waits for its Thread network over BLE.
+# `--no-default-features` builds the Thread-only light.
+default = ["ble", "log-rtt"]
+# BLE and 802.15.4 share the RF front end; the commissioner sends
+# ConnectNetwork over BLE and gets the answer over BLE after the Thread attach.
+# esp-radio's `coex` feature (Wi-Fi coexistence) cannot be combined with
+# `ieee802154`; BLE and 802.15.4 are arbitrated by PTI only.
+ble = ["rs-thread-matter/ble-trouble", "esp-radio/ble", "dep:bt-hci", "dep:embedded-io"]
+
+# Test aid: factory reset on every start, as if BOOT button were held.
+test-factory-reset = []
+
+# Minimal end device (not router eligible) instead of an FTD router.
+med = []
+
+# defmt over the USB-Serial-JTAG serial port instead of RTT, for when the
+# debug link is unavailable. Read with
+# `espflash monitor --log-format defmt --elf <elf>`.
+log-serial = ["dep:esp-println", "esp-println/defmt-espflash"]
+# defmt over RTT (probe-rs), the default.
+log-rtt = ["dep:defmt-rtt"]
+
+[dependencies]
+# Board constants (flash layout, test dataset) from the leader firmware; the
+# light does its own esp_hal::init() to also get the AES and BT peripherals.
+esp32c6-leader = { path = "../esp32c6-leader" }
+
+rs-thread-core     = { path = "../../crates/rs-thread-core",     features = ["defmt", "soft-crypto", "ecdsa", "ecjpake"] }
+rs-thread-platform = { path = "../../crates/rs-thread-platform", features = ["defmt"] }
+rs-thread-instance = { path = "../../crates/rs-thread-instance", default-features = false, features = ["ftd", "defmt"] }
+rs-thread-embassy  = { path = "../../crates/rs-thread-embassy",  default-features = false, features = ["ftd", "defmt"] }
+rs-thread-flash    = { path = "../../crates/rs-thread-flash",    features = ["defmt"] }
+rs-thread-esp      = { path = "../../crates/rs-thread-esp",      features = ["esp32c6", "defmt", "ecdsa"] }
+rs-thread-matter   = { path = "../../crates/rs-thread-matter",   default-features = false, features = ["ftd", "defmt"] }
+
+# rs-matter: Matter stack.
+# Same release as nrf52840-light; uses the RustCrypto backend (p256,
+# aes, sha2) for Matter's CASE/PASE and device attestation.
+rs-matter = { version = "0.5.1", default-features = false, features = ["rustcrypto", "defmt", "case-responder-only"] }
+
+# ESP32-C6 HAL, scheduler and radio (same set as esp32c6-leader).
+esp-hal      = { version = "~1.2", features = ["esp32c6", "unstable", "defmt"] }
+esp-rtos     = { version = "0.4", features = ["esp32c6", "esp-radio", "embassy", "defmt"] }
+esp-radio    = { version = "1.0.0-beta.1", features = ["esp32c6", "unstable", "ieee802154", "defmt"] }
+esp-bootloader-esp-idf = { version = "0.6", features = ["esp32c6", "defmt"] }
+# Global heap: rs-matter's allocations and the BLE controller's.
+esp-alloc    = { version = "0.11", features = ["defmt"] }
+# HCI glue between the esp-radio BLE controller and trouble-host.
+bt-hci       = { version = "0.10", default-features = false, optional = true }
+embedded-io  = { version = "0.7", optional = true }
+
+embassy-executor    = { version = "0.10", features = ["defmt"] }
+embassy-time        = { version = "0.5", features = ["defmt"] }
+embassy-sync        = "0.8"
+embassy-futures     = "0.1"
+embedded-storage-async = "0.4"
+embedded-storage    = "0.3"
+static_cell         = "2"
+rand_core           = { version = "0.10", default-features = false }
+critical-section    = "1.1"
+
+defmt        = "1"
+defmt-rtt    = { version = "1", optional = true }
+esp-println  = { version = "0.18", default-features = false, features = ["esp32c6", "jtag-serial", "critical-section"], optional = true }
+esp-backtrace = { version = "0.20", features = ["esp32c6", "panic-handler", "defmt"] }
+
+[profile.release]
+opt-level     = "s"
+lto           = "fat"
+codegen-units = 1
+debug         = 2
+panic         = "abort"

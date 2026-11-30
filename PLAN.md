@@ -357,7 +357,7 @@ Security-relevant decisions for the review before M4:
   - [x] Interop CSL (rs-thread SSED under the OpenThread parent, see `docs/csl-hardware.md`); the reverse direction needs an OpenThread build with the CSL receiver
   - [ ] Interop still open: SED polling, runs over several hours (62 min with the light done), packet capture (no sniffer)
 - [ ] nRF54L15/H20: radio driver, timers, CRACEN crypto
-- [ ] ESP32-C6/H2: see Phase 17
+- [~] ESP32-C6/H2: see Phase 17 (ESP32-C6 leader and Matter light on hardware; ESP32-H2 untested)
 - [ ] Example apps per board: MTD (SED) sensor open; FTD router / leader (`examples/nrf52840-leader`, `--bin node`) and CLI over UART done on the nRF52840 DK
   - [x] CLI over UART on the nRF52840 DK (`examples/nrf52840-leader --bin cli --features cli-all`, UARTE0 on the J-Link VCOM, prompt `> `, echo and CR/LF as OT's UART CLI, settings in RAM): interop against `ot-cli-ftd` on a second DK on channel 25 with CLI commands only (OT forms / rs-thread joins by `dataset set active`, rs-thread forms / OT joins; `state`, `ping` and `udp` both ways to ML-EID and RLOC, `router table`, `child table`, `neighbor table`, `netdata show`, `ipaddr`, `dataset active` identical in format). Flash 447 KB with no command group, 501 KB with all, RAM 98 / 106 KB (per group: dataset +8 KB, scan +3, ping +4, tables +10, netdata +5, srp +5, dns +2, udp +3, commissioning +16 KB flash and +7 KB RAM)
   - [x] CLI firmware persistent settings: the `cli` and `node` binaries keep the Thread settings (datasets, network info with the frame counters stored ahead, parent / child info, random extended address) in the Thread region of the `rs-thread-flash` log; `factoryreset` and Button 1 at boot erase it (hardware: ten resets in a row against an OpenThread parent, no growth of the attach time)
@@ -454,13 +454,84 @@ Reference source: `/Users/markusbecker/src/ot-br-posix` (tag `v2026.11.0`); comp
 - [x] Hardware smoke test (nRF52840 Dongle RCP, macOS): radio init, Thread network formed as Leader (channel 15, PAN 0xface), TUN `utun9` with OMR address `fd…::1/64`, OMR route in routing table, `_meshcop._udp` discoverable via `dns-sd`, DNS proxy up; verified with `netstat -rn -f inet6` and `dns-sd -B _meshcop._udp local`
 - [ ] Hardware smoke test — full flow: join nRF52840 light DK to the network, verify SRP registration on Thread and mDNS on macOS, on-network commissioning with `chip-tool`, one on/off toggle (`docs/thread-border-router.md` section: rsthread-br-posix)
 
-## Phase 17 – ESP32 targets
+## Phase 17 – ESP32-C6/H2 targets
 
-- [ ] ESP32-C6/H2 (802.15.4 capable; RISC-V): radio via `esp-ieee802154` (esp-hal), reuse esp-rs/openthread platform glue; `Clock` / `Alarm` on the target timer, entropy, flash-backed settings
-- [ ] Light on ESP32-C6: radio over `esp-ieee802154`, timer, flash KV, BLE (Matter commissioning through the ESP BLE controller next to 802.15.4)
-- [ ] Hardware crypto: ESP AES and ESP ECC backends for `CryptoBackend` / the `ecjpake::P256` trait and rs-matter
-- [ ] Example apps (FTD router / leader, CLI over UART / USB-CDC) and interop against OpenThread / an OTBR as on the nRF52840
-- [ ] ESP32-C6 part of milestone M5
+Target boards: **ESP32-C6-DevKitC-1** and **M5Stack NanoC6** (both ESP32-C6 RISC-V; same firmware binary, board feature flags for LED / button pins).
+Target is `riscv32imac-unknown-none-elf` (already in toolchain and `check-esp32c6` alias).
+Reference: Phase 12 (nRF52840 bring-up). Radio notes: `docs/radio-contract.md` §EspRadio row.
+
+The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread`'s `Radio` (by design — ADR research); the `EspRadio` wrapper in that crate drops in directly. BLE coexistence is handled by the ESP COEX framework inside `esp-radio`, not by the Thread stack.
+
+### 17a – `rs-thread-esp` crate
+
+- [x] New crate `crates/rs-thread-esp` mirroring `rs-thread-nrf` structure (`lib.rs`, `radio.rs`, `clock.rs`, `flash.rs`):
+  - Radio backend over `esp-radio 1.0.0-beta.1` (`esp_radio::ieee802154`, successor of `esp-ieee802154`) / `esp-hal ~1.2`: hardware address filtering, RX auto-ACK, TX ACK wait with timeout (`RX_ACK`, `TX_ACK`, `FILTER_*`, `ACK_TIMEOUT`); no source-match table (esp-radio has no API for it), so the ACK Frame Pending bit is 0
+  - PSDUs carry their FCS both ways (the MAC's convention): the old backend sent a stray length byte plus two FCS copies and truncated received payloads by two bytes, so OT parents never answered and MLE Advertisements failed the UDP checksum
+  - The 802.15.4 driver comes up on the first receive / transmit (frees the RF for BLE commissioning)
+  - `Clock` / `Alarm` over `embassy-time` (esp-hal's `SystemTimer`-backed time driver)
+  - Entropy from `esp-hal::rng::Rng` implementing `rand_core::CryptoRng`
+  - Flash-backed settings: `EspFlash` windows over one shared `esp-storage` 0.10 driver (`EspFlash::init(FLASH)`; `bytewise-read`, which `rs-thread-flash` needs)
+  - Target arch guard `cfg(target_arch = "riscv32")` for all hardware deps (same pattern as nRF's `target_arch = "arm"`)
+  - Chip selection via crate features `esp32c6` (default) / `esp32h2`; `defmt` optional feature
+  - [x] Verify `cargo check-esp32c6 -p rs-thread-esp` builds clean
+
+### 17b – `examples/esp32c6-leader` (FTD firmware)
+
+- [x] Board bring-up: clock init, radio init, RNG, LED (GPIO / WS2812; feature flags `devkitc1` / `nanoc6`), panic handler (RTT + halt) — on esp-hal 1.2 / esp-rtos; the light drives GPIO8 as a plain on/off level (the WS2812 colour protocol is not implemented); panics via `esp-backtrace` (defmt)
+- [~] Standalone FTD leader firmware (channel 15, PAN 0x1234, `rs-thread`), beacons out, `scan` variant with energy and active scan — leader firmware done (now on the interop dataset, ch 24 / PAN 0x5b69; feature `leader` forms a network, default attaches); beacons not checked; no `scan` variant (the driver has no energy scan)
+  - Only one radio backend (`esp-radio`), no `radio-embassy` pitfall from Phase 12
+  - [x] Flash / RAM budget measured and recorded in `docs/memory-budget.md` (ESP32-C6: 4 MB flash, 512 KB SRAM; target ≤ 450 KB flash / ≤ 100 KB static RAM for a bare FTD leader) — leader 446.8 KiB flash, 109.4 KiB static RAM of which 32 KiB is esp-radio's heap (about 77 KiB without); light 1371 KiB / 302.6 KiB
+- [ ] CLI firmware (`--bin cli`, USB-CDC serial or UART0): same `rs-thread-cli` command set as `examples/nrf52840-leader --bin cli`; persistent settings via `rs-thread-flash`, factory reset via GPIO9 at boot
+- [ ] Interop against `ot-cli-ftd`: rs-thread attaches as child, upgrades to router, pings both ways with 0 loss; rs-thread Leader with an OT node joining as child / router; leader reset / partition merge (same test protocol as `docs/csl-hardware.md` for nRF)
+  - [x] Document results in `docs/memory-budget.md` (flash / RAM) and a new `docs/esp32c6-hardware.md` (interop results, radio quirks) — OTBR / `rsthread-br-posix` results; the `ot-cli-ftd` protocol above is still open
+
+### 17c – Hardware crypto
+
+- [x] `EspCrypto` backend in `crates/rs-thread-esp/src/crypto.rs` (feature `ecdsa`):
+  - `EspAes128`: hardware AES-128 block cipher via `esp-hal::aes::Aes` + critical-section mutex
+  - `EspCrypto: CryptoBackend` (hardware AES, software SHA-256/HMAC-SHA256)
+  - `EspP256: P256` delegates to `SoftP256`; note left that RSA/MPI acceleration is a future optimization
+  - `EcdsaP256 for EspCrypto` delegates to `SoftCrypto`
+  - ESP32-C6 RSA/MPI confirmed to expose `RsaModularMultiplication` for Montgomery multiply — full MPI-backed P-256 deferred (no ECC accelerator, 2–3× speedup estimate, needs §§ of field-arithmetic wrapper)
+- [ ] Benchmark `EspAes128` vs. `SoftAes128` and document in `docs/memory-budget.md`
+- [ ] `EspCrypto` referenced in Phase 12 as "Phase 17" deliverables; close those items once benchmarks done
+
+### 17d – `examples/esp32c6-light` (rs-matter on-off light)
+
+- [x] Firmware skeleton in `examples/esp32c6-light/`; `cargo check` passes:
+  - Full Matter on-off light structure mirroring `nrf52840-light` for the ESP32-C6
+  - Thread stack uses `SoftCrypto`; `EspCrypto::init(aes)` called but Thread↔HW wiring deferred
+  - Two flash regions: Thread settings (`0x3F4000`, 48 KiB) + Matter KV (`0x3E4000`, 64 KiB)
+  - Random `ExtAddress` persisted in KV (same as nRF light; avoids replay after factory reset)
+  - `EspRng` (Clone/Copy — esp_hal::Rng is a ZST) for both Thread and Matter
+  - GPIO8 as simple on/off indicator (WS2812 data line, active-high)
+  - `build.rs` with `RSTHREAD_DATASET` build-time dataset support
+- [x] BLE (`src/ble.rs`): `EspBleGatt` runs `TroubleBtpGattPeripheral` over `bt_hci::ExternalController` on esp-radio's `BleConnector` (bt-hci 0.10 / trouble-host 0.8). The connector is kept once created: esp-radio 1.0.0-beta.1 does not count its 802.15.4 driver as a radio user, so dropping the last `BleConnector` powers the modem down under Thread (the light went deaf right after `CommissioningComplete`). esp-radio's `coex` feature needs `wifi`, which cannot be combined with `ieee802154`; BLE and 802.15.4 share the RF by PTI only
+  - [ ] Report the esp-radio refcount issue upstream (802.15.4 driver should hold a `RadioRefGuard`); drop the keep-alive once fixed
+- [ ] On-network rehearsal: `RSTHREAD_DATASET` build-time dataset, SRP `_matterc._udp` service, ping from OTBR
+- [x] BLE commissioning on hardware (2026-11-30, ESP32-C6-DevKitC-1, ot-br-posix on the nRF dongle, ch 24): `chip-tool pairing code-thread 11 hex:<interop dataset> 34970112332` → BLE PASE, attestation, NOC, Thread attach (child of the OTBR network), CASE over Thread via SRP/mDNS (`fd11:69::…:5540`), "Device commissioning completed with success"; `onoff toggle` / `read on-off` over Thread; reboot → fabric and network restored from flash, toggle works again
+  - [ ] Soak test
+  - [x] Document commissioning results in `docs/thread-border-router.md` and `docs/memory-budget.md` (section 5a "ESP32-C6 light"; "ESP32-C6 firmware")
+
+### 17e – Interop and test coverage
+
+- [x] ESP32-C6 leader boots and becomes Thread Leader on hardware (single-board smoke test, 2026-11-25):
+  - Build fixes required: `generic-queue-8` on `embassy-time-queue-utils`, `#[defmt::panic_handler]`, `-Tdefmt.x` linker flag
+  - `probe-rs run --chip esp32c6 --features leader` → `role: "Leader"` at t=0.53s
+  - `rloc16 0x4400`, ML-EID `fdde:ad00:beef:0:82d5:6b91:537e:fa2`, active MAC traffic (tx=2, rx=2 at 29s)
+  - Native USB-C (USB-Serial-JTAG) required for RTT/defmt; UART port alone does not support RTT
+  - `esp-println` added for UART diagnostics alongside `defmt-rtt`
+- [ ] Hardware interop against `ot-cli-ftd` on a second board (ESP32-C6-DevKitC-1 as OT node, or nRF52840 DK) — attach as child to ot-br-posix and to `rsthread-br-posix` done (`docs/esp32c6-hardware.md`); the protocol below is open:
+  - Child attach, router upgrade, pings both ways, leader reset / partition merge; same 12-min protocol as nRF interop
+  - [ ] CSL interop (rs-thread SSED under an OT parent; OT SSED under rs-thread parent) if `EspRadio` advertises `TIMED_RECEIVE` / `CSL_RECEIVER` caps
+- [ ] Thread-cert pass-rate with ESP32-C6 in virtual time (`rs-thread-cli-vt` built for `riscv32imac`):
+  - 5.x / 9.x all-OT, each-node, all-rs-thread; LowPower (SED/SSED); same harness as `crates/rs-thread-sim/tests/thread_cert.rs`
+  - [ ] Update `docs/test-status.md` with ESP32-C6 results
+- [ ] Commissioning interop: rs-thread Joiner against OTBR commissioner on macOS (blocked on Phase 12 open item: `otbr-agent` exits on petition; resolve that first)
+- [~] Update `docs/test-plan-status.md` and `docs/memory-budget.md` with ESP32-C6 numbers — memory budget done; test-plan numbers wait for the virtual-time thread-cert run above
+- [x] ESP32-C6 attaches to ot-br-posix (2026-11-30): leader firmware attaches as child on the first Parent Request after the FCS and hardware-ACK fixes (it formerly never got a Parent Response); an initial attach can still miss and merge from an own partition a few seconds later (seen twice, cause open)
+- [x] Close M5 milestone when: ESP32-C6 leader attaches to an OT/OTBR network and the light is commissioned on hardware
+- [ ] Debug link: after flashing with espflash (needed for the light: probe-rs times out writing its 1.4 MB image) the ESP USB-JTAG debug module stops answering (`Timeout during DMI access`) until a power cycle; the light logs defmt over USB serial instead (`--no-default-features --features ble,log-serial`, `espflash monitor --log-format defmt`)
 
 ## Phase 18 – Maintenance
 
@@ -498,9 +569,9 @@ Reference source: `/Users/markusbecker/src/ot-br-posix` (tag `v2026.11.0`); comp
   - [x] SRP client (against the OTBR SRP server on hardware)
   - [x] rs-matter device reachable over a Rust Thread node in sim (`rs-thread-matter/tests/light.rs`) and on the nRF52840 through an OTBR
   - [x] Joiner + Commissioner interop with OT nodes in sim (`rs-thread-sim/tests/commissioning_mixed.rs`: OT Commissioner with an rs-thread FTD / MTD Joiner, rs-thread Commissioner with an OT Joiner, Joiner two hops away behind a Joiner Router of the other implementation, wrong PSKd on both sides, petition / keep-alive / resign and a refused second Commissioner, MGMT_ACTIVE_SET; thread-cert `Cert_8_*` pass in all configurations, `Cert_9_2_*` with the gaps listed in `docs/test-status.md`; not run on hardware)
-- [ ] **M5 – Hardware**: nRF52840 + ESP32-C6 nodes join an OT/OTBR network
+- [x] **M5 – Hardware**: nRF52840 + ESP32-C6 nodes join an OT/OTBR network
   - [x] nRF52840: joins OT nodes and an OTBR network (router, child, leader; Matter light commissioned through the OTBR)
-  - [ ] ESP32-C6 (Phase 17)
+  - [x] ESP32-C6 (Phase 17): leader attaches to the OTBR network; Matter light commissioned over BLE through the OTBR and switched over Thread
 - [ ] **M6 – Thread 1.2–1.4 features** and certification test-plan coverage
   - [ ] Test-plan gaps found by `docs/test-plan-status.md` (OpenThread `thread-cert` scripts, simulation only):
     - [x] 9.2.8, 9.2.9, 9.2.11 to 9.2.14, 9.2.18 pass (pending dataset delay, key switch frame counters, restore, scan servers)

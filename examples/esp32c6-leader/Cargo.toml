@@ -1,0 +1,91 @@
+[package]
+name = "esp32c6-leader"
+description = "rs-thread FTD leader on ESP32-C6 DevKitC-1 or M5Stack NanoC6 (standalone firmware)"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone: its own target, linker script and lock file.
+[workspace]
+
+[features]
+# Board variants — same chip (ESP32-C6), slightly different pin-outs.
+# `devkitc1`: Espressif ESP32-C6-DevKitC-1 (WS2812 on GPIO8, USB-JTAG on GPIO18/19)
+# `nanoc6`:   M5Stack NanoC6               (WS2812 on GPIO7, same UART/JTAG)
+default = ["board-devkitc1"]
+board-devkitc1 = []
+board-nanoc6   = []
+
+# Node role overrides for the `node` binary.
+child-only = []  # stay as child, never try to become a router
+leader     = []  # immediately assert Leader role (single-node test)
+
+# CLI firmware (`cli` binary): OpenThread-compatible CLI over USB-Serial-JTAG.
+cli             = ["dep:rs-thread-cli"]
+cli-dataset     = ["cli", "rs-thread-cli/dataset"]
+cli-scan        = ["cli", "rs-thread-cli/scan"]
+cli-ping        = ["cli", "rs-thread-cli/ping"]
+cli-tables      = ["cli", "rs-thread-cli/tables"]
+cli-netdata     = ["cli", "rs-thread-cli/netdata"]
+cli-srp         = ["cli", "rs-thread-cli/srp"]
+cli-dns         = ["cli", "rs-thread-cli/dns"]
+cli-udp         = ["cli", "rs-thread-cli/udp"]
+cli-commissioning = ["cli", "rs-thread-cli/commissioning"]
+cli-all = [
+    "cli-dataset", "cli-scan", "cli-ping", "cli-tables", "cli-netdata",
+    "cli-srp", "cli-dns", "cli-udp", "cli-commissioning",
+]
+
+# Factory-reset-on-every-boot (test aid, same as nRF example).
+test-factory-reset = []
+
+[dependencies]
+rs-thread-core     = { path = "../../crates/rs-thread-core",     features = ["defmt", "soft-crypto", "ecdsa"] }
+rs-thread-platform = { path = "../../crates/rs-thread-platform", features = ["defmt"] }
+rs-thread-instance = { path = "../../crates/rs-thread-instance", default-features = false, features = ["ftd", "defmt"] }
+rs-thread-embassy  = { path = "../../crates/rs-thread-embassy",  default-features = false, features = ["ftd", "defmt"] }
+rs-thread-flash    = { path = "../../crates/rs-thread-flash",    features = ["defmt"] }
+rs-thread-cli      = { path = "../../crates/rs-thread-cli",      default-features = false, features = ["ftd"], optional = true }
+rs-thread-esp      = { path = "../../crates/rs-thread-esp",      features = ["esp32c6", "defmt"] }
+
+# ESP32-C6 HAL, scheduler and drivers (the set esp-rs/openthread uses).
+# `unstable` is required by the 802.15.4 driver in esp-radio.
+esp-hal      = { version = "~1.2", features = ["esp32c6", "unstable", "defmt"] }
+# esp-rtos: embassy executor (`#[esp_rtos::main]`) and embassy-time driver.
+esp-rtos     = { version = "0.4", features = ["esp32c6", "esp-radio", "embassy", "defmt"] }
+# esp-radio: the 802.15.4 driver (`esp_radio::ieee802154`) EspRadio wraps.
+esp-radio    = { version = "1.0.0-beta.1", features = ["esp32c6", "unstable", "ieee802154", "defmt"] }
+# App descriptor the ESP-IDF 2nd-stage bootloader checks.
+esp-bootloader-esp-idf = { version = "0.6", features = ["esp32c6", "defmt"] }
+# Heap for esp-radio's internal allocations (the Thread stack itself is alloc-free).
+esp-alloc    = { version = "0.11", features = ["defmt"] }
+
+# Embassy async runtime (executor and time driver come from esp-rtos).
+embassy-executor = { version = "0.10", features = ["defmt"] }
+embassy-time     = { version = "0.5",  features = ["defmt"] }
+embassy-sync     = "0.8"
+embassy-futures  = "0.1"
+embedded-storage-async = "0.4"
+
+defmt            = "1"
+defmt-rtt        = "1"
+# panic-probe is Cortex-M only; use esp-backtrace for RISC-V.
+esp-backtrace    = { version = "0.20", features = ["esp32c6", "panic-handler", "defmt"] }
+# Console on the USB-Serial-JTAG port (the native USB-C, also used for RTT).
+esp-println      = { version = "0.18", default-features = false, features = ["esp32c6", "jtag-serial", "critical-section"] }
+static_cell      = "2"
+rand_core        = { version = "0.10", default-features = false }
+embedded-storage = "0.3"
+critical-section = "1.1"
+
+[[bin]]
+name = "cli"
+path = "src/bin/cli.rs"
+required-features = ["cli"]
+
+[profile.release]
+opt-level     = "s"
+lto           = "fat"
+codegen-units = 1
+debug         = 2
+panic         = "abort"

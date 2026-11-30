@@ -80,6 +80,14 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         if !enabled {
             self.thread_stop();
         }
+        // As OT's `MeshForwarder::Start` / `Stop`: the receiver is on while
+        // idle only with the interface up (MLE narrows it down per role once
+        // Thread runs). With the interface down the radio sleeps, which
+        // leaves a radio shared with BLE (ESP32) free for commissioning.
+        // Once Thread runs, the setting is MLE's (a sleepy child keeps it off).
+        if self.mle.role() == Role::Disabled {
+            self.core.mac.set_rx_on_when_idle(enabled);
+        }
     }
 
     /// Start Thread (OT `otThreadSetEnabled(true)`): restore the stored
