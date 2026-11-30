@@ -14,10 +14,16 @@ categories.workspace = true
 readme = "../../README.md"
 
 [features]
-default = ["ftd"]
+default = ["ftd", "dns-client"]
 # Router-capable node (REED role, route table); without it the node is an
 # end device.
 ftd = ["rs-thread-embassy/ftd"]
+# Answer rs-matter's operational / commissionable resolve and browse
+# requests with the DNS-SD client of the node (unicast queries to the SRP
+# server). A device that only answers sessions (rs-matter
+# `case-responder-only`, no controller role) never asks: without it about
+# 8 kB flash and 7.7 kB RAM of the `Instance` are saved.
+dns-client = ["rs-thread-embassy/dns-client"]
 # BTP GATT peripheral (Matter commissioning over BLE) on `trouble-host`.
 ble-trouble = ["dep:trouble-host", "dep:bt-hci", "dep:embedded-io", "dep:static_cell"]
 defmt = ["dep:defmt", "trouble-host?/defmt", "bt-hci?/defmt", "rs-thread-flash/defmt", "rs-thread-core/defmt", "rs-thread-embassy/defmt", "rs-matter/defmt"]
@@ -31,8 +37,8 @@ rs-thread-meshcop = { workspace = true }
 rs-thread-dns = { workspace = true }
 rs-thread-flash = { workspace = true }
 # Matter advertises through the SRP client and resolves peers through the
-# DNS client.
-rs-thread-embassy = { path = "../rs-thread-embassy", version = "0.1.0", default-features = false, features = ["srp-client", "dns-client"] }
+# DNS client (feature `dns-client`).
+rs-thread-embassy = { path = "../rs-thread-embassy", version = "0.1.0", default-features = false, features = ["srp-client"] }
 rs-matter = { workspace = true }
 embassy-sync = { workspace = true }
 embassy-futures = { workspace = true }

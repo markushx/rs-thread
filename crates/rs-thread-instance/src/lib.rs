@@ -64,8 +64,8 @@
 //!
 //! # Commissioning
 //!
-//! The instance owns the MeshCoP roles: the Joiner (always,
-//! [`Instance::joiner_start`]), the Joiner Router and the leader's
+//! The instance owns the MeshCoP roles: the Joiner (feature `joiner`,
+//! `Instance::joiner_start`), the Joiner Router and the leader's
 //! commissioner session (`ftd`), the on-mesh Commissioner
 //! (`commissioner`, `Instance::commissioner_start`) and the Border Agent
 //! (`border-agent`, `Instance::border_agent_start`; the host carries its
@@ -382,9 +382,11 @@ pub enum Event {
     #[cfg(feature = "bbr")]
     MlrRegisterResult,
     /// The Joiner changed state.
+    #[cfg(feature = "joiner")]
     JoinerState(rs_thread_meshcop::joiner::JoinerState),
     /// Joining ended (OT joiner callback): `Ok` after the Joiner Entrust
     /// (the credentials are the Active Dataset and Thread was started).
+    #[cfg(feature = "joiner")]
     JoinerResult(core::result::Result<(), rs_thread_core::Error>),
     /// A notification of the on-mesh Commissioner.
     #[cfg(feature = "commissioner")]
@@ -640,7 +642,9 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
             #[cfg(feature = "host-interface")]
             put(addr_of_mut!((*c).host_ip6), Deque::new);
             addr_of_mut!((*c).iid_secret).write(iid_secret);
+            #[cfg(feature = "joiner")]
             put(addr_of_mut!((*c).disc_rx), Deque::new);
+            #[cfg(feature = "joiner")]
             addr_of_mut!((*c).joiner_discovering).write(false);
             put(addr_of_mut!((*c).scan_rx), Deque::new);
             addr_of_mut!((*c).scanning).write(false);
@@ -1104,7 +1108,7 @@ mod tests {
 
     /// The MLE's CSL requests reach the MAC and an SSED frame carries the
     /// CSL IE.
-    #[cfg(feature = "csl")]
+    #[cfg(all(feature = "ftd", feature = "csl"))]
     #[test]
     fn csl_parameters_reach_the_mac() {
         use rs_thread_core::types::ShortAddress;

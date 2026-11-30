@@ -56,6 +56,7 @@ pub(crate) struct State<S, C: InstanceCrypto, R> {
     /// The earliest timeout of a pending request (`run` wakes at it).
     pub(crate) req_deadline: Option<Instant>,
     /// The last Joiner result, `None` while joining or before a join.
+    #[cfg(feature = "joiner")]
     pub(crate) joiner_result: Option<Result<(), rs_thread_core::Error>>,
     #[cfg(feature = "ping")]
     pub(crate) ping_seq: u16,
@@ -74,6 +75,7 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> State<S, C, R> {
     pub(crate) fn drain(&mut self) {
         let mut changed = false;
         while let Some(ev) = self.inst.poll_event() {
+            #[cfg(feature = "joiner")]
             if let Event::JoinerResult(r) = ev {
                 self.joiner_result = Some(r);
             }
@@ -216,6 +218,7 @@ impl<M: RawMutex, K: Clock, S, C: InstanceCrypto, R> Resources<M, K, S, C, R> {
             }));
             addr_of_mut!((*s).req_waiters).write(MultiWakerRegistration::new());
             addr_of_mut!((*s).req_deadline).write(None);
+            #[cfg(feature = "joiner")]
             addr_of_mut!((*s).joiner_result).write(None);
             #[cfg(feature = "ping")]
             addr_of_mut!((*s).ping_seq).write(0);

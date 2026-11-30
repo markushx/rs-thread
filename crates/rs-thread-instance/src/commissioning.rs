@@ -1,8 +1,9 @@
 //! The MeshCoP commissioning roles owned by the [`Instance`](crate::Instance):
-//! the Joiner (always), the Joiner Router and the leader's commissioner
+//! the Joiner (`joiner`), the Joiner Router and the leader's commissioner
 //! session (`ftd`), the on-mesh Commissioner (`commissioner`) and the
 //! Border Agent (`border-agent`).
 
+#[cfg(any(feature = "joiner", feature = "border-agent"))]
 use heapless::Deque;
 use rs_thread_core::crypto::CryptoBackend;
 use rs_thread_core::crypto::ecjpake::{P256, SoftP256};
@@ -11,12 +12,14 @@ use rs_thread_core::crypto::soft::SoftCrypto;
 use rs_thread_meshcop::border_agent::BorderAgent;
 #[cfg(feature = "commissioner")]
 use rs_thread_meshcop::commissioner::Commissioner;
+#[cfg(feature = "joiner")]
 use rs_thread_meshcop::joiner::Joiner;
 #[cfg(feature = "ftd")]
 use rs_thread_meshcop::joiner_router::JoinerRouter;
 #[cfg(feature = "ftd")]
 use rs_thread_meshcop::leader::LeaderState;
 
+#[cfg(feature = "joiner")]
 use crate::cm_io::JoinerAction;
 
 /// ECDSA P-256 where the SRP client or server needs it, nothing otherwise.
@@ -57,6 +60,7 @@ impl InstanceCrypto for SoftCrypto {
 /// The commissioning roles and their glue state.
 pub(crate) struct Commissioning<C: InstanceCrypto> {
     /// The Joiner (idle unless [`Instance::joiner_start`](crate::Instance)).
+    #[cfg(feature = "joiner")]
     pub joiner: Joiner<C, C::Curve>,
     /// The Joiner Router (opens the Joiner UDP port while joining is
     /// allowed and this is an attached FTD).
@@ -81,9 +85,12 @@ pub(crate) struct Commissioning<C: InstanceCrypto> {
     pub kek_rx_fc: Option<u32>,
     /// Key ID mode 0 frames dropped (no KEK exchange with the sender).
     pub kek_drops: u32,
+    #[cfg(feature = "joiner")]
     pub actions: Deque<JoinerAction, 4>,
     /// The factory EUI-64 (Joiner ID derivation).
     pub eui64: rs_thread_core::types::ExtAddress,
+    /// `C` is unused when no DTLS role is built.
+    pub _crypto: core::marker::PhantomData<C>,
 }
 
 /// A DTLS datagram of the Border Agent to the external Commissioner.
@@ -165,9 +172,12 @@ impl<C: InstanceCrypto> Commissioning<C> {
         let _ = leader_session_id;
         #[cfg(not(feature = "border-agent"))]
         let _ = ba_id;
+        #[cfg(not(any(feature = "joiner", feature = "commissioner")))]
+        let _ = crypto;
         use core::ptr::addr_of_mut;
         // SAFETY: the caller guarantees `slot`; each field is written once.
         unsafe {
+            #[cfg(feature = "joiner")]
             addr_of_mut!((*slot).joiner).write(Joiner::new(crypto.clone(), crypto.curve()));
             #[cfg(feature = "ftd")]
             addr_of_mut!((*slot).jr).write(JoinerRouter::new());
@@ -182,14 +192,17 @@ impl<C: InstanceCrypto> Commissioning<C> {
             addr_of_mut!((*slot).joiner_port).write(None);
             addr_of_mut!((*slot).kek_rx_fc).write(None);
             addr_of_mut!((*slot).kek_drops).write(0);
+            #[cfg(feature = "joiner")]
             addr_of_mut!((*slot).actions).write(Deque::new());
             addr_of_mut!((*slot).eui64).write(eui64);
+            addr_of_mut!((*slot)._crypto).write(core::marker::PhantomData);
         }
     }
 
     /// The earliest timer of the roles.
     pub(crate) fn next_deadline(&self) -> Option<rs_thread_core::time::Instant> {
-        [
+        let roles: &[Option<rs_thread_core::time::Instant>] = &[
+            #[cfg(feature = "joiner")]
             self.joiner.next_deadline(),
             #[cfg(feature = "ftd")]
             self.jr.next_deadline(),
@@ -197,9 +210,7 @@ impl<C: InstanceCrypto> Commissioning<C> {
             self.comm.next_deadline(),
             #[cfg(feature = "border-agent")]
             self.ba.next_deadline(),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
+        ];
+        roles.iter().flatten().min().copied()
     }
 }

@@ -277,8 +277,10 @@ pub struct Core<S, C: CryptoBackend, R> {
     pub(crate) events: Deque<crate::Event, 16>,
     pub(crate) iid_secret: [u8; 32],
     /// Discovery Responses for the Joiner (sub-TLVs of the Discovery TLV).
+    #[cfg(feature = "joiner")]
     pub(crate) disc_rx: Deque<(DiscoveryResponseInfo, Vec<u8, DISCOVERY_TLVS>), 4>,
     /// The Joiner is discovering: keep Discovery Responses.
+    #[cfg(feature = "joiner")]
     pub(crate) joiner_discovering: bool,
     /// Discovery Responses for the discovery scan.
     pub(crate) scan_rx: Deque<(DiscoveryResponseInfo, Vec<u8, DISCOVERY_TLVS>), 4>,
@@ -896,6 +898,7 @@ impl<S: SettingsStore, C: CryptoBackend, R: Rng> MleEnv for Core<S, C, R> {
             let _ = self.scan_rx.push_back((*info, v));
         }
         // For the Joiner (only while one is discovering).
+        #[cfg(feature = "joiner")]
         if self.joiner_discovering
             && let Ok(v) = Vec::from_slice(tlvs)
         {

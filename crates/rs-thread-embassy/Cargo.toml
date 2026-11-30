@@ -13,13 +13,15 @@ categories.workspace = true
 readme = "../../README.md"
 
 [features]
-default = ["ftd", "bbr", "border-router", "commissioner", "border-agent", "srp-client", "dns-client", "ping", "csl", "link-metrics"]
+default = ["ftd", "joiner", "bbr", "border-router", "commissioner", "border-agent", "srp-client", "dns-client", "ping", "csl", "link-metrics"]
 ftd = ["rs-thread-instance/ftd"]
 # Thread 1.2 Backbone Router client glue (DUA, MLR). An end device without
 # a Backbone Router in its network can disable this.
 bbr = ["rs-thread-instance/bbr"]
 # Network Data publisher and DHCPv6 (prefix / route / DNS-SRP publishing).
 border-router = ["rs-thread-instance/border-router"]
+# The Joiner (`RsThread::joiner_start`, PSKd commissioning over DTLS).
+joiner = ["rs-thread-instance/joiner", "rs-thread-meshcop/joiner"]
 commissioner = ["ftd", "rs-thread-instance/commissioner"]
 border-agent = ["commissioner", "rs-thread-instance/border-agent"]
 # The SRP client and the DNS client of the instance (OT
