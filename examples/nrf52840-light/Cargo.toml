@@ -39,7 +39,7 @@ rs-thread-nrf = { path = "../../crates/rs-thread-nrf", default-features = false,
 rs-thread-matter = { path = "../../crates/rs-thread-matter", default-features = false, features = ["ftd", "defmt"] }
 # The pure-Rust RustCrypto backend (p256, aes, sha2, ...); it needs `alloc`
 # for a few convenience paths, so the firmware has a small heap.
-rs-matter = { git = "https://github.com/project-chip/rs-matter", rev = "1c2e0a9edaf99a92e0a2e104d2cf46bbdf672608", default-features = false, features = ["rustcrypto", "defmt", "case-responder-only"] }
+rs-matter = { git = "https://github.com/project-chip/rs-matter", tag = "v0.5.1", default-features = false, features = ["rustcrypto", "defmt", "case-responder-only"] }
 
 embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread", "defmt"] }
 embassy-time = { version = "0.5", features = ["defmt"] }
@@ -58,10 +58,6 @@ rand_core = { version = "0.10", default-features = false }
 # nrf-sdc takes its RNG as a rand_core 0.9 CryptoRng.
 rand_core09 = { package = "rand_core", version = "0.9", default-features = false, optional = true }
 nrf-sdc = { version = "0.4", default-features = false, features = ["nrf52840", "peripheral", "defmt"], optional = true }
-
-# rs-matter-sc with early CASE acknowledgements (see third_party/rs-matter-sc/README.RSTHREAD.md).
-[patch."https://github.com/project-chip/rs-matter"]
-rs-matter-sc = { path = "../../third_party/rs-matter-sc" }
 
 [profile.release]
 opt-level = "s"

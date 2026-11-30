@@ -21,13 +21,11 @@
 //!
 //! # rs-matter revision
 //!
-//! rs-matter is pinned in the workspace `Cargo.toml` to revision
-//! `95e41108f0a0e6ac896f0e7be3f4eecb951ed10a` of
-//! <https://github.com/project-chip/rs-matter> (workspace version 0.4.1,
-//! `main` of 2026-11): the 0.4 crates are split (`rs-matter-stack`,
-//! `-transport`, `-dm`, ...) and `rs-matter-stack` of that line is not on
-//! crates.io yet (crates.io has 0.3.1, which belongs to the old
-//! `sysgrok/rs-matter-stack` repository and the 0.3 API). The facade crate
+//! rs-matter is pinned in the workspace `Cargo.toml` to the `v0.5.1` release
+//! tag of <https://github.com/project-chip/rs-matter>: the crates are split
+//! (`rs-matter-stack`, `-transport`, `-dm`, ...) and `rs-matter-stack` of the
+//! 0.5 line is not published as a git-free workspace on crates.io yet, so the
+//! whole workspace is taken from one git revision. The facade crate
 //! `rs-matter` re-exports every sub-crate (`rs_matter::stack`,
 //! `rs_matter::transport`, `rs_matter::dm`, ...), so this crate depends on
 //! the facade only. rs-matter needs Rust 1.92, hence `rust-version = "1.92"`
