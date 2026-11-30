@@ -182,10 +182,66 @@ commissioning crash (stack overflow into trouble-host's packet pool). The
 changes give the stack 16 kB more RAM: with cortex-m-rt's default layout the
 stack grows down from the top of RAM towards `.bss`, and `.data` + `.bss`
 shrank from 206400 to 190192 bytes, so the free RAM between them (256 KiB less
-`.data`, `.bss` and `.uninit`) grew from about 53 to 69 kB. That is margin, not a guarantee: without flip-link an
+`.data`, `.bss` and `.uninit`) grew from 54720 to 70928 bytes. That is margin, not a guarantee: without flip-link an
 overflow still corrupts statics silently instead of faulting, so flip-link
 stays. Hardware results are below.
 
 ### Hardware test
 
-Pending.
+nRF52840 DK, 2026-11-30, firmware of this change (`joiner` and
+`dns-client` off), OTBR (`ot-br-posix`, OpenThread RCP) on channel 24 with
+the interop dataset.
+
+- `nrf52840-leader` (`radio-nrf802154`): Leader after 0.42 s, MAC data
+  frames sent, no CCA / abort errors, stack high-water 18088 bytes.
+- `node` (`--features leader`, one DK): Leader, pings `ff03::2` every 5 s,
+  the replies arrive (`ping` feature of the leader crate).
+- `nrf52840-light` with flip-link, flash erased (`nrfjprog --recover`):
+  boots unprovisioned, PASE window open, BLE advertising.
+  `chip-tool pairing code-thread 1 hex:<interop dataset> 34970112332`:
+  BLE PASE, attestation, AddNOC, ThreadNetworkEnable (ConnectNetwork
+  `networkingStatus = 0`), SRP registration (chip-tool resolves
+  `_matter._tcp` through the OTBR's advertising proxy), CASE over Thread
+  (the first Sigma1 went unanswered for 13 s, the retry succeeded),
+  "Device commissioning completed with success". `onoff toggle` SUCCESS,
+  `onoff read` `true`. No fault, no "no memory for packets"; radio counters
+  climbing, no aborts.
+- With flip-link the stack has `_stack_start` = 0x20011510: 70928 bytes
+  below `.data` (was 54720).
+
+### Without flip-link
+
+Built with `CARGO_TARGET_THUMBV7EM_NONE_EABIHF_LINKER=rust-lld` (default
+cortex-m-rt layout: stack from the top of RAM down towards `.uninit`), flash
+erased, commissioned with a node ID the OTBR had not seen, one toggle. The
+firmware's painted stack high-water works in this layout (it reads 0 under
+flip-link), sampled every 2 s over the whole flow:
+
+| Build | Room for the stack | Stack peak, BLE commissioning + CASE + toggle | Margin | Result |
+|---|---|---|---|---|
+| before (`worktree-matter-pin-and-compat`, 3fff155) | 54720 | 32964 | 21756 | commissioned, toggled, no fault |
+| after (this change) | 70928 | 26312 | 44616 | commissioned, toggled, no fault |
+
+The peak dropped by 6.7 kB with the change: `DnsClient::finish` (a 7.7 kB
+frame) is gone with the `dns-client` feature. The heap read 0 bytes used at
+every sample (the samples can miss a short peak).
+
+So the light does not need flip-link for this flow, before or after the
+change: the BLE commissioning crash that led to flip-link did not reproduce
+on the old build either, and its stack peak (33 kB) is well below the room
+it had (55 kB). The cause of that crash is therefore not established as a
+plain stack overflow. flip-link stays: it costs nothing at run time, and
+with it any future overflow faults at once instead of corrupting
+trouble-host's packet pool (the "no memory for packets" symptom).
+
+### SRP: a conflicting service blocks the whole registration
+
+Seen while recommissioning after a flash erase with the node ID of the
+previous run: the OTBR still held `<fabric>-0000000000000001._matter._tcp`
+for the previous device's key, the SRP update was refused with a name
+conflict, and `SrpMdns::handle_failure` took it for a host name conflict and
+renamed the host, over and over (variant -84 and counting); as all services
+go in one update, nothing was registered and CASE could not resolve the
+node. A fresh node ID worked. In the field the same happens after a factory
+reset when a controller reuses the node ID within the SRP key lease (days).
+Open item in PLAN.md (Maintenance).
