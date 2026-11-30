@@ -40,6 +40,11 @@ use rs_thread_platform::radio::{
     RadioError, RadioErrorKind, SrcMatchConfig,
 };
 
+/// Length of the 802.15.4 FCS, part of every PSDU passed to and from the MAC.
+const FCS_LEN: usize = 2;
+/// Maximum PSDU length including the FCS (`aMaxPHYPacketSize`).
+const MAX_PSDU_LEN: usize = 127;
+
 // Module-level signals: safe because there is exactly one EspRadio at a time.
 static TX_DONE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static RX_AVAIL: Signal<CriticalSectionRawMutex, ()> = Signal::new();
@@ -198,24 +203,21 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
             self.hw.set_config(self.cfg);
         }
 
-        // Build the raw frame: data[0] = PSDU length + 2 (for 2-byte FCS),
-        // data[1..] = PSDU bytes. The hardware appends the FCS.
-        let mut raw = [0u8; 129];
-        let frame_len = psdu.len() + 2;
-        if frame_len > 129 {
+        // `psdu` is the whole PSDU including its two FCS bytes (the MAC's
+        // convention, as on the nRF backend). `transmit_raw` writes the PHR
+        // (`psdu.len()`, FCS included) itself and the hardware overwrites the
+        // last two bytes with the computed FCS, so the PSDU goes in as is.
+        // Prefixing a length byte here would put it inside the MPDU.
+        if !(FCS_LEN + 1..=MAX_PSDU_LEN).contains(&psdu.len()) {
             return Err(EspRadioError(RadioErrorKind::TxInvalid));
         }
-        raw[0] = frame_len as u8;
-        raw[1..1 + psdu.len()].copy_from_slice(psdu);
 
         // Clear any stale TX-done signal from a previous transmit.
         TX_DONE.reset();
 
-        // Hand the frame to the driver. The driver always returns Ok(()).
-        // A panic from transmit_raw means the frame was too long (> 128 bytes
-        // body) — guarded by the check above.
+        // Hand the frame to the driver (it always returns Ok(())).
         self.hw
-            .transmit_raw(&raw[..1 + psdu.len()])
+            .transmit_raw(psdu)
             .map_err(|_| EspRadioError(RadioErrorKind::TxFailed))?;
 
         // Wait for the TX-done ISR callback.
@@ -234,13 +236,15 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
     async fn receive(&mut self, psdu_buf: &mut [u8]) -> Result<PsduRxInfo, Self::Error> {
         loop {
             if let Some(raw) = self.hw.raw_received() {
-                // raw.data[0] = frame length including 2-byte FCS.
-                let frame_len = raw.data[0] as usize;
+                // raw.data[0] is the PHR: the PSDU length including the two
+                // FCS bytes, which follow in raw.data[1..]. The MAC expects
+                // the PSDU with its FCS (it strips the last two bytes itself),
+                // so report the full PHR length.
+                let psdu_len = usize::from(raw.data[0] & 0x7f).min(raw.data.len() - 1);
                 // Guard against a malformed length byte from the hardware.
-                if !(2..=129).contains(&frame_len) {
+                if psdu_len <= FCS_LEN {
                     continue;
                 }
-                let psdu_len = frame_len - 2;
                 if psdu_len > psdu_buf.len() {
                     // Frame larger than provided buffer; discard.
                     rs_thread_core::warn!(
@@ -250,17 +254,16 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
                     continue;
                 }
                 psdu_buf[..psdu_len].copy_from_slice(&raw.data[1..1 + psdu_len]);
-                // esp-ieee802154 stores the RSSI byte just after the PSDU (at
-                // the position where the hardware would place FCS byte 0).
-                // This matches how `Ieee802154::received()` extracts RSSI:
-                //   raw.data[raw.data[0] as usize - 1]  =  raw.data[frame_len-1]
-                //                                       =  raw.data[psdu_len+1]
-                let rssi = raw.data[psdu_len + 1] as i8;
+                // The hardware checks the FCS and does not store it: the two
+                // FCS bytes hold the RSSI and the LQI instead (as read by
+                // `Ieee802154::received()` and esp-rs/openthread).
+                let rssi = psdu_buf[psdu_len - 2] as i8;
+                let lqi = psdu_buf[psdu_len - 1];
                 return Ok(PsduRxInfo {
                     len: psdu_len,
                     channel: raw.channel,
                     rssi: Some(rssi),
-                    lqi: None,
+                    lqi: Some(lqi),
                     timestamp_us: None,
                     ack_security: None,
                     acked_with_frame_pending: None,

@@ -42,9 +42,9 @@ rs-thread-esp      = { path = "../../crates/rs-thread-esp",      features = ["es
 rs-thread-matter   = { path = "../../crates/rs-thread-matter",   default-features = false, features = ["ftd", "defmt"] }
 
 # rs-matter: Matter stack.
-# Same git revision as nrf52840-light; uses the RustCrypto backend (p256,
+# Same release as nrf52840-light; uses the RustCrypto backend (p256,
 # aes, sha2) for Matter's CASE/PASE and device attestation.
-rs-matter = { git = "https://github.com/project-chip/rs-matter", rev = "1c2e0a9edaf99a92e0a2e104d2cf46bbdf672608", default-features = false, features = ["rustcrypto", "defmt", "case-responder-only"] }
+rs-matter = { version = "0.5.1", default-features = false, features = ["rustcrypto", "defmt", "case-responder-only"] }
 
 esp-hal        = { version = "0.23", features = ["esp32c6", "unstable"] }
 esp-ieee802154 = { version = "0.5", default-features = false, features = ["esp32c6"] }
@@ -66,9 +66,6 @@ critical-section    = "1.1"
 defmt        = "1"
 defmt-rtt    = "1"
 esp-backtrace = { version = "0.15", features = ["esp32c6", "panic-handler", "defmt"] }
-
-[patch."https://github.com/project-chip/rs-matter"]
-rs-matter-sc = { path = "../../third_party/rs-matter-sc" }
 
 [profile.release]
 opt-level     = "s"
