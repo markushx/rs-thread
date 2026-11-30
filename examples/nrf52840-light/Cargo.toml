@@ -29,7 +29,7 @@ med = []
 [dependencies]
 # Board bring-up (clocks, MPSL, radio, RNG, LED) of the leader firmware; the
 # radio backend is nrf802154 (the default of that crate).
-nrf52840-leader = { path = "../nrf52840-leader" }
+nrf52840-leader = { path = "../nrf52840-leader", default-features = false, features = ["radio-nrf802154"] }
 rs-thread-core = { path = "../../crates/rs-thread-core", features = ["defmt"] }
 rs-thread-platform = { path = "../../crates/rs-thread-platform", features = ["defmt"] }
 rs-thread-instance = { path = "../../crates/rs-thread-instance", default-features = false, features = ["ftd", "defmt"] }
