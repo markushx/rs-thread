@@ -45,6 +45,7 @@
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
+use esp_hal::peripherals::IEEE802154;
 use esp_radio::ieee802154::{CcaMode, Config, Ieee802154};
 use rs_thread_platform::radio::{
     Capabilities, Config as RadioConfig, MacCapabilities, PsduRxInfo, PsduTxInfo, RadioCaps,
@@ -76,13 +77,18 @@ fn on_rx_avail() {
 
 /// ESP32-C6/H2 IEEE 802.15.4 radio.
 ///
-/// Reports no MAC-offload capabilities (see the crate docs). The hardware
-/// channel, PAN ID, short address and extended address are configured via
-/// [`set_config`](rs_thread_platform::radio::Radio::set_config); the radio
-/// is kept in continuous-receive mode between transmissions (no hardware
-/// sleep).
+/// The hardware channel, PAN ID, short address and extended address are
+/// configured via [`set_config`](rs_thread_platform::radio::Radio::set_config);
+/// the radio is kept in continuous-receive mode between transmissions (no
+/// hardware sleep).
+///
+/// The 802.15.4 driver (PHY, MAC and its coex PTI table) is brought up only
+/// when the MAC first receives or transmits. Until then the RF front end is
+/// free for BLE.
 pub struct EspRadio<'d> {
-    hw: Ieee802154<'d>,
+    /// The peripheral until the driver is created from it.
+    periph: Option<IEEE802154<'d>>,
+    hw: Option<Ieee802154<'d>>,
     /// The last config pushed to the hardware, to detect changes.
     cfg: Config,
     /// Whether the receiver is currently on (`start_receive` was called).
@@ -99,13 +105,9 @@ impl core::fmt::Debug for EspRadio<'_> {
 }
 
 impl<'d> EspRadio<'d> {
-    /// Create an `EspRadio` from an initialised `esp_radio` 802.15.4 driver.
-    ///
-    /// Registers the TX-done / TX-failed and RX-available callbacks immediately.
-    pub fn new(mut hw: Ieee802154<'d>) -> Self {
-        hw.set_tx_done_callback_fn(on_tx_done);
-        hw.set_tx_failed_callback_fn(on_tx_failed);
-        hw.set_rx_available_callback_fn(on_rx_avail);
+    /// Create an `EspRadio` over the 802.15.4 peripheral. The driver is
+    /// initialised on first use (see the type docs).
+    pub fn new(periph: IEEE802154<'d>) -> Self {
         // Start with a known config: hardware address filtering and ACKs
         // (sent and awaited), channel 11. The addresses come with
         // `set_config`.
@@ -125,12 +127,27 @@ impl<'d> EspRadio<'d> {
             ext_addr: None,
             ..Config::default()
         };
-        hw.set_config(cfg);
         Self {
-            hw,
+            periph: Some(periph),
+            hw: None,
             cfg,
             receiving: false,
         }
+    }
+
+    /// The driver, brought up (with the current config and the callbacks)
+    /// on first use.
+    fn hw(&mut self) -> &mut Ieee802154<'d> {
+        if self.hw.is_none() {
+            let periph = self.periph.take().expect("802.15.4 peripheral");
+            let mut hw = Ieee802154::new(periph);
+            hw.set_tx_done_callback_fn(on_tx_done);
+            hw.set_tx_failed_callback_fn(on_tx_failed);
+            hw.set_rx_available_callback_fn(on_rx_avail);
+            hw.set_config(self.cfg);
+            self.hw = Some(hw);
+        }
+        self.hw.as_mut().expect("802.15.4 driver")
     }
 }
 
@@ -179,7 +196,10 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
         self.cfg.short_addr = config.short_addr;
         self.cfg.ext_addr = config.ext_addr;
         self.cfg.promiscuous = config.promiscuous;
-        self.hw.set_config(self.cfg);
+        // Before the driver is up the config waits for it.
+        if let Some(hw) = self.hw.as_mut() {
+            hw.set_config(self.cfg);
+        }
         Ok(())
     }
 
@@ -190,9 +210,10 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
 
     async fn set_receive(&mut self, channel: u8) -> Result<(), Self::Error> {
         self.cfg.channel = channel;
-        self.hw.set_config(self.cfg);
+        let cfg = self.cfg;
+        self.hw().set_config(cfg);
         if !self.receiving {
-            self.hw.start_receive();
+            self.hw().start_receive();
             self.receiving = true;
         }
         Ok(())
@@ -225,7 +246,8 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
             self.cfg.txpower = power;
             self.cfg.cca_threshold = cca_threshold_dbm;
             self.cfg.cca_mode = CcaMode::Ed;
-            self.hw.set_config(self.cfg);
+            let cfg = self.cfg;
+            self.hw().set_config(cfg);
         }
 
         // `psdu` is the whole PSDU including its two FCS bytes (the MAC's
@@ -241,7 +263,7 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
         TX_DONE.reset();
 
         // Hand the frame to the driver.
-        self.hw
+        self.hw()
             .transmit_raw(psdu, cca_threshold.is_some())
             .map_err(|_| EspRadioError(RadioErrorKind::TxInvalid))?;
 
@@ -250,7 +272,7 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
 
         // Restart receive on the same channel (the driver stops RX during TX).
         if self.receiving {
-            self.hw.start_receive();
+            self.hw().start_receive();
         }
 
         // Frame Control bit 5: Acknowledgment Request. With it set the
@@ -277,7 +299,7 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
         let Some(buf) = ack_psdu_buf else {
             return Ok(None);
         };
-        let Some(ack) = self.hw.get_ack_frame() else {
+        let Some(ack) = self.hw().get_ack_frame() else {
             return Err(EspRadioError(RadioErrorKind::RxAckInvalid));
         };
         let len = usize::from(ack.data[0] & 0x7f).min(ack.data.len() - 1);
@@ -297,8 +319,13 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
     }
 
     async fn receive(&mut self, psdu_buf: &mut [u8]) -> Result<PsduRxInfo, Self::Error> {
+        // Nothing can arrive before the driver is up; the MAC drops this
+        // future when it turns the receiver on (`set_receive`).
+        let Some(hw) = self.hw.as_mut() else {
+            return core::future::pending().await;
+        };
         loop {
-            if let Some(raw) = self.hw.raw_received() {
+            if let Some(raw) = hw.raw_received() {
                 // raw.data[0] is the PHR: the PSDU length including the two
                 // FCS bytes, which follow in raw.data[1..]. The MAC expects
                 // the PSDU with its FCS (it strips the last two bytes itself),
@@ -337,14 +364,14 @@ impl rs_thread_platform::radio::Radio for EspRadio<'_> {
             // reception so the radio is not stuck IDLE between frames.
             // ieee802154_receive() is a no-op when the state is already Receive.
             if self.receiving {
-                self.hw.start_receive();
+                hw.start_receive();
             }
             // No frame ready; wait for the RX-available ISR callback.
             // Reset first so a signal fired after the raw_received() check
             // but before wait() does not get lost (Signal holds one slot).
             RX_AVAIL.reset();
             // Check one more time after reset to close the race window.
-            if self.hw.raw_received().is_none() {
+            if hw.raw_received().is_none() {
                 RX_AVAIL.wait().await;
             }
         }

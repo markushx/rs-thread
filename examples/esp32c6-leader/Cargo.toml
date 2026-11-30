@@ -71,7 +71,8 @@ defmt            = "1"
 defmt-rtt        = "1"
 # panic-probe is Cortex-M only; use esp-backtrace for RISC-V.
 esp-backtrace    = { version = "0.20", features = ["esp32c6", "panic-handler", "defmt"] }
-esp-println      = { version = "0.18", default-features = false, features = ["esp32c6", "uart"] }
+# Console on the USB-Serial-JTAG port (the native USB-C, also used for RTT).
+esp-println      = { version = "0.18", default-features = false, features = ["esp32c6", "jtag-serial", "critical-section"] }
 static_cell      = "2"
 rand_core        = { version = "0.10", default-features = false }
 embedded-storage = "0.3"

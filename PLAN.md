@@ -465,10 +465,12 @@ The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread
 ### 17a – `rs-thread-esp` crate
 
 - [x] New crate `crates/rs-thread-esp` mirroring `rs-thread-nrf` structure (`lib.rs`, `radio.rs`, `clock.rs`, `flash.rs`):
-  - Soft-MAC radio backend wrapping `esp-ieee802154 0.5` / `esp-hal 0.23`: no hardware ACK offload (`MacCapabilities::empty()`), no BLE coexistence (future work in 17d)
+  - Radio backend over `esp-radio 1.0.0-beta.1` (`esp_radio::ieee802154`, successor of `esp-ieee802154`) / `esp-hal ~1.2`: hardware address filtering, RX auto-ACK, TX ACK wait with timeout (`RX_ACK`, `TX_ACK`, `FILTER_*`, `ACK_TIMEOUT`); no source-match table (esp-radio has no API for it), so the ACK Frame Pending bit is 0
+  - PSDUs carry their FCS both ways (the MAC's convention): the old backend sent a stray length byte plus two FCS copies and truncated received payloads by two bytes, so OT parents never answered and MLE Advertisements failed the UDP checksum
+  - The 802.15.4 driver comes up on the first receive / transmit (frees the RF for BLE commissioning)
   - `Clock` / `Alarm` over `embassy-time` (esp-hal's `SystemTimer`-backed time driver)
   - Entropy from `esp-hal::rng::Rng` implementing `rand_core::CryptoRng`
-  - Flash-backed settings: `EspFlash` over `embedded-storage-async` backed by `esp-storage` with `nor-flash` feature
+  - Flash-backed settings: `EspFlash` windows over one shared `esp-storage` 0.10 driver (`EspFlash::init(FLASH)`; `bytewise-read`, which `rs-thread-flash` needs)
   - Target arch guard `cfg(target_arch = "riscv32")` for all hardware deps (same pattern as nRF's `target_arch = "arm"`)
   - Chip selection via crate features `esp32c6` (default) / `esp32h2`; `defmt` optional feature
   - [x] Verify `cargo check-esp32c6 -p rs-thread-esp` builds clean
@@ -504,10 +506,11 @@ The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread
   - `EspRng` (Clone/Copy — esp_hal::Rng is a ZST) for both Thread and Matter
   - GPIO8 as simple on/off indicator (WS2812 data line, active-high)
   - `build.rs` with `RSTHREAD_DATASET` build-time dataset support
-- [x] BLE stub (`src/ble.rs`): `EspWifiBleGatt` implements `GattPeripheral` with a warning and error return; wiring plan for `esp-wifi` documented in comments
-- [ ] Wire BLE: add `esp-wifi ≥ 0.13` with `ble` + coex feature; replace `EspWifiBleGatt::run` stub with `TroubleBtpGattPeripheral` over `BleConnector` from esp-wifi
+- [x] BLE (`src/ble.rs`): `EspBleGatt` runs `TroubleBtpGattPeripheral` over `bt_hci::ExternalController` on esp-radio's `BleConnector` (bt-hci 0.10 / trouble-host 0.8). The connector is kept once created: esp-radio 1.0.0-beta.1 does not count its 802.15.4 driver as a radio user, so dropping the last `BleConnector` powers the modem down under Thread (the light went deaf right after `CommissioningComplete`). esp-radio's `coex` feature needs `wifi`, which cannot be combined with `ieee802154`; BLE and 802.15.4 share the RF by PTI only
+  - [ ] Report the esp-radio refcount issue upstream (802.15.4 driver should hold a `RadioRefGuard`); drop the keep-alive once fixed
 - [ ] On-network rehearsal: `RSTHREAD_DATASET` build-time dataset, SRP `_matterc._udp` service, ping from OTBR
-- [ ] BLE commissioning rehearsal: `chip-tool pairing ble-thread`; on/off toggle; soak test
+- [x] BLE commissioning on hardware (2026-11-30, ESP32-C6-DevKitC-1, ot-br-posix on the nRF dongle, ch 24): `chip-tool pairing code-thread 11 hex:<interop dataset> 34970112332` → BLE PASE, attestation, NOC, Thread attach (child of the OTBR network), CASE over Thread via SRP/mDNS (`fd11:69::…:5540`), "Device commissioning completed with success"; `onoff toggle` / `read on-off` over Thread; reboot → fabric and network restored from flash, toggle works again
+  - [ ] Soak test
   - [ ] Document commissioning results in `docs/thread-border-router.md` and `docs/memory-budget.md`
 
 ### 17e – Interop and test coverage
@@ -526,7 +529,9 @@ The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread
   - [ ] Update `docs/test-status.md` with ESP32-C6 results
 - [ ] Commissioning interop: rs-thread Joiner against OTBR commissioner on macOS (blocked on Phase 12 open item: `otbr-agent` exits on petition; resolve that first)
 - [ ] Update `docs/test-plan-status.md` and `docs/memory-budget.md` with ESP32-C6 numbers
-- [ ] Close M5 milestone when: ESP32-C6 leader attaches to an OT/OTBR network and the light is commissioned on hardware
+- [x] ESP32-C6 attaches to ot-br-posix (2026-11-30): leader firmware attaches as child on the first Parent Request after the FCS and hardware-ACK fixes (it formerly never got a Parent Response); an initial attach can still miss and merge from an own partition a few seconds later (seen twice, cause open)
+- [x] Close M5 milestone when: ESP32-C6 leader attaches to an OT/OTBR network and the light is commissioned on hardware
+- [ ] Debug link: after flashing with espflash (needed for the light: probe-rs times out writing its 1.4 MB image) the ESP USB-JTAG debug module stops answering (`Timeout during DMI access`) until a power cycle; the light logs defmt over USB serial instead (`--no-default-features --features ble,log-serial`, `espflash monitor --log-format defmt`)
 
 ## Phase 18 – Maintenance
 
@@ -566,7 +571,7 @@ The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread
   - [x] Joiner + Commissioner interop with OT nodes in sim (`rs-thread-sim/tests/commissioning_mixed.rs`: OT Commissioner with an rs-thread FTD / MTD Joiner, rs-thread Commissioner with an OT Joiner, Joiner two hops away behind a Joiner Router of the other implementation, wrong PSKd on both sides, petition / keep-alive / resign and a refused second Commissioner, MGMT_ACTIVE_SET; thread-cert `Cert_8_*` pass in all configurations, `Cert_9_2_*` with the gaps listed in `docs/test-status.md`; not run on hardware)
 - [ ] **M5 – Hardware**: nRF52840 + ESP32-C6 nodes join an OT/OTBR network
   - [x] nRF52840: joins OT nodes and an OTBR network (router, child, leader; Matter light commissioned through the OTBR)
-  - [ ] ESP32-C6 (Phase 17)
+  - [x] ESP32-C6 (Phase 17): leader attaches to the OTBR network; Matter light commissioned over BLE through the OTBR and switched over Thread
 - [ ] **M6 – Thread 1.2–1.4 features** and certification test-plan coverage
   - [ ] Test-plan gaps found by `docs/test-plan-status.md` (OpenThread `thread-cert` scripts, simulation only):
     - [x] 9.2.8, 9.2.9, 9.2.11 to 9.2.14, 9.2.18 pass (pending dataset delay, key switch frame counters, restore, scan servers)

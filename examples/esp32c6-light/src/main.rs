@@ -1,10 +1,10 @@
 //! Matter on-off light over rs-thread Thread on the ESP32-C6-DevKitC-1 or
 //! M5Stack NanoC6.
 //!
-//! RAM sizing firmware.  With the `ble` feature (default) an unprovisioned
-//! light (nothing stored, no `RSTHREAD_DATASET`) advertises the Matter BLE
-//! service (stub: logs a warning and returns an error until Phase 17e wires
-//! up `esp-wifi`), after which BLE stops and Thread carries the traffic.
+//! With the `ble` feature (default) an unprovisioned light (nothing stored,
+//! no `RSTHREAD_DATASET`) advertises the Matter BLE service (esp-radio BLE
+//! controller under trouble-host, see `ble.rs`); after commissioning BLE stops
+//! and Thread carries the traffic.
 //! Without a stored dataset and without BLE (`--no-default-features`) the
 //! node forms a Thread network with the preset dataset from the leader
 //! firmware (channel 15, PAN ID 0x1234, name "rs-thread").
@@ -13,7 +13,7 @@
 //! (`rs_thread_matter::driver::ThreadRunner`).  It uses the RustCrypto backend
 //! for Matter's CASE/PASE and device attestation; rs-thread's Thread stack uses
 //! the software crypto backend (`SoftCrypto`).  Hardware AES (`EspCrypto`) is
-//! initialised but not yet wired into the Thread stack (see PLAN.md Phase 17e).
+//! initialised but not yet wired into the Thread stack.
 //!
 //! Both rs-matter and Thread settings (fabrics, ACLs, dataset, network info) are
 //! persisted in two flash regions at the top of the 4 MiB flash:
@@ -24,8 +24,8 @@
 //! on/off indicator (no actual WS2812 protocol — the LED follows power-on
 //! state rather than colour).
 //!
-//! Stack and heap usage are logged over RTT at startup and whenever the
-//! role or on/off state changes.
+//! Heap usage is logged over RTT at startup and whenever the role or on/off
+//! state changes.
 
 #![no_std]
 #![no_main]
@@ -36,16 +36,23 @@ mod ble;
 use core::mem::size_of_val;
 
 use defmt::info;
+#[cfg(feature = "log-rtt")]
 use defmt_rtt as _;
 use embassy_executor::Spawner;
 use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_time::Timer;
 use esp_backtrace as _;
+#[cfg(feature = "log-serial")]
+use esp_println as _;
+
+esp_bootloader_esp_idf::esp_app_desc!();
+use embedded_storage_async::nor_flash::NorFlash as _;
 use esp_hal::{
     aes::Aes,
-    gpio::{Input, Level, Output, Pull},
+    gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     rng::Rng,
+    timer::timg::TimerGroup,
     uart::Uart,
 };
 use rs_matter::crypto::{Crypto, default_crypto};
@@ -62,14 +69,15 @@ use rs_matter::utils::cell::RefCell;
 use rs_matter::utils::init::InitMaybeUninit;
 use rs_matter::utils::sync::blocking::Mutex;
 use rs_matter::{Matter, clusters, devices};
-use embedded_storage_async::nor_flash::NorFlash as _;
 use rs_thread_core::crypto::soft::SoftCrypto;
 use rs_thread_core::settings::SettingsKey;
 use rs_thread_embassy::{Resources, RsThread};
 use rs_thread_esp::{EmbassyAlarm, EmbassyClock, EspCrypto, EspFlash, EspRadio, EspRng};
 use rs_thread_flash::{FlashWriter, Settings, Shared};
 use rs_thread_instance::{ExtAddress, Instance};
-use rs_thread_matter::driver::{ThreadCoexRunner, ThreadRunner};
+use rs_thread_matter::driver::ThreadRunner;
+#[cfg(feature = "ble")]
+use rs_thread_matter::driver::ThreadCoexRunner;
 use rs_thread_matter::flash_kv::FlashKv;
 use rs_thread_platform::{Radio, SettingsStore};
 use static_cell::StaticCell;
@@ -84,12 +92,20 @@ fn defmt_panic() -> ! {
     core::panic!("defmt panic")
 }
 
-#[global_allocator]
-static HEAP: embedded_alloc::LlffHeap = embedded_alloc::LlffHeap::empty();
-const HEAP_SIZE: usize = 8192;
+/// Global heap (esp-alloc): rs-matter's small allocations and, while BLE
+/// commissioning runs, the BLE controller's.
+const HEAP_SIZE: usize = if cfg!(feature = "ble") {
+    72 * 1024
+} else {
+    16 * 1024
+};
 
 /// rs-matter bump area.  With BLE the BTP engine lives in it too.
-const BUMP: usize = if cfg!(feature = "ble") { 36 * 1024 } else { 28 * 1024 };
+const BUMP: usize = if cfg!(feature = "ble") {
+    36 * 1024
+} else {
+    28 * 1024
+};
 
 type Res = Resources<NoopRawMutex, EmbassyClock, Settings<'static, 1536, 16>, SoftCrypto, EspRng>;
 static RES: StaticCell<Res> = StaticCell::new();
@@ -217,20 +233,15 @@ fn ext_address(rng: &mut impl rand_core::Rng) -> ExtAddress {
     ExtAddress(a)
 }
 
-#[embassy_executor::main]
+#[esp_rtos::main]
 async fn main(_spawner: Spawner) {
-    {
-        static mut HEAP_MEM: [core::mem::MaybeUninit<u8>; HEAP_SIZE] =
-            [core::mem::MaybeUninit::uninit(); HEAP_SIZE];
-        // SAFETY: called once before any allocation; the array lives for 'static.
-        unsafe { HEAP.init(core::ptr::addr_of_mut!(HEAP_MEM) as usize, HEAP_SIZE) }
-    }
-
     // --- ESP32-C6 peripheral init ---
     let p = esp_hal::init(esp_hal::Config::default());
+    esp_alloc::heap_allocator!(size: HEAP_SIZE);
 
-    // Embassy-time 0.5 driver (SYSTIMER UNIT0 + COMP0).
-    esp32c6_leader::time_driver::init(p.SYSTIMER);
+    // esp-rtos: scheduler tick on TIMG0, embassy-time driver on top of it.
+    let timg0 = TimerGroup::new(p.TIMG0);
+    esp_rtos::start(timg0.timer0, p.FROM_CPU_INTR0);
 
     // Hardware AES-128 for EspCrypto.  The Thread stack uses SoftCrypto for
     // now; EspCrypto is here for future wiring (Phase 17e) and rs-matter may
@@ -238,24 +249,26 @@ async fn main(_spawner: Spawner) {
     EspCrypto::init(Aes::new(p.AES));
 
     // 802.15.4 radio.
-    let ieee = esp_ieee802154::Ieee802154::new(p.IEEE802154, p.RADIO_CLK);
+    let ieee = p.IEEE802154;
     let mut radio = EspRadio::new(ieee);
 
+    // Flash: one driver, shared by the regions below.
+    EspFlash::init(p.FLASH);
     // Flash: Thread settings region (same offsets as the leader firmware).
     let flash_thread = EspFlash::new(esp32c6_leader::flash::THREAD_START);
     // Flash: Matter KV store region (64 KiB below the Thread region).
     let flash_kv = EspFlash::new(KV_START);
 
-    // RNG: two copies (esp_hal::rng::Rng is Copy — same hardware, independent calls).
-    let hw_rng = Rng::new(p.RNG);
+    // RNG: copies of one handle (esp_hal::rng::Rng is Copy — same hardware).
+    let hw_rng = Rng::new();
     let rng = EspRng::new(hw_rng);
     let rng2 = EspRng::new(hw_rng);
 
     // Boot button (GPIO9, active low, internal pull-up).
-    let boot_button = Input::new(p.GPIO9, Pull::Up);
+    let boot_button = Input::new(p.GPIO9, InputConfig::default().with_pull(Pull::Up));
 
     // LED on GPIO8 (WS2812 data line; active-high simple toggle).
-    let led = Output::new(p.GPIO8, Level::Low);
+    let led = Output::new(p.GPIO8, Level::Low, OutputConfig::default());
 
     // UART0 (optional; used by a future CLI binary).
     let _uart = Uart::new(p.UART0, esp_hal::uart::Config::default())
@@ -277,23 +290,14 @@ async fn main(_spawner: Spawner) {
     }
 
     // --- Flash mounts ---
-    let mut thread_writer = FlashWriter::<_, THREAD_ENTRY_BUF>::mount(
-        flash_thread,
-        0,
-        THREAD_PAGES,
-        &THREAD_STORE,
-    )
-    .await
-    .unwrap();
+    let mut thread_writer =
+        FlashWriter::<_, THREAD_ENTRY_BUF>::mount(flash_thread, 0, THREAD_PAGES, &THREAD_STORE)
+            .await
+            .unwrap();
 
-    let mut writer = FlashWriter::<_, KV_ENTRY_BUF>::mount(
-        flash_kv,
-        0,
-        KV_PAGES,
-        &KV_IMAGE,
-    )
-    .await
-    .unwrap();
+    let mut writer = FlashWriter::<_, KV_ENTRY_BUF>::mount(flash_kv, 0, KV_PAGES, &KV_IMAGE)
+        .await
+        .unwrap();
 
     KV_IMAGE.with(|i| {
         info!("kv store: {} bytes loaded", i.used());
@@ -381,8 +385,10 @@ async fn main(_spawner: Spawner) {
     let runner = ThreadRunner::new(ot, radio, EmbassyAlarm, kv);
 
     #[cfg(feature = "ble")]
-    let gatt = ble::EspWifiBleGatt::new(
+    let gatt = ble::EspBleGatt::new(
+        p.BT,
         BTP_CTX.uninit().init_with(TroubleBtpGattContext::init()),
+        EspRng::new(hw_rng),
     );
 
     #[cfg(feature = "ble")]
@@ -412,7 +418,7 @@ async fn main(_spawner: Spawner) {
 
     let app = async {
         if ble_commissioning {
-            info!("no Thread network: waiting for BLE commissioning (stub — will fail)");
+            info!("no Thread network: waiting for BLE commissioning");
         } else {
             ot.with(|i, now| {
                 if !have_dataset {
@@ -451,8 +457,8 @@ async fn main(_spawner: Spawner) {
             }
             info!(
                 "heap used {} free {}",
-                HEAP.used(),
-                HEAP.free()
+                esp_alloc::HEAP.used(),
+                esp_alloc::HEAP.free()
             );
             select(ot.wait_changed(), Timer::after_secs(2)).await;
         }

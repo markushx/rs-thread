@@ -1,13 +1,14 @@
 //! ESP32-C6/H2 platform drivers for rs-thread.
 //!
 //! - `EspRadio`: an [`rs_thread_platform::Radio`] over the ESP32-C6/H2
-//!   IEEE 802.15.4 radio peripheral, via the `esp-ieee802154` crate (0.5.x).
+//!   IEEE 802.15.4 radio peripheral, via the 802.15.4 driver of `esp-radio`
+//!   (`esp_radio::ieee802154`, the successor of the `esp-ieee802154` crate).
 //! - `EmbassyClock` / `EmbassyAlarm`: [`rs_thread_platform::Clock`] and
 //!   [`rs_thread_platform::Alarm`] over `embassy-time`.
 //! - `EspRng`: the ESP32-C6 `Rng` peripheral as a `rand_core` 0.10
 //!   `CryptoRng` entropy source.
-//! - `EspFlash` / `Flash`: async `NorFlash` wrapper over `esp-storage`
-//!   for the `rs-thread-flash` settings log.
+//! - `EspFlash` / `Flash`: async `NorFlash` windows onto the flash shared
+//!   through `esp-storage`, for the `rs-thread-flash` settings log.
 //!
 //! # Target
 //!
@@ -17,30 +18,33 @@
 //!
 //! # Radio capabilities
 //!
-//! `EspRadio` reports no MAC-offload capabilities (`MacCapabilities::empty()`),
-//! so the rs-thread soft-MAC layer handles address filtering, software ACK,
-//! CSMA-CA backoff, retransmissions and transmit security entirely in Rust.
-//! This is the same level as the `radio-embassy` nRF backend.
+//! The hardware filters addresses, ACKs received frames and waits for the
+//! ACKs of transmitted ones (`RX_ACK`, `TX_ACK`, `FILTER_*`, `ACK_TIMEOUT`);
+//! the rs-thread soft-MAC does CSMA-CA backoff, retransmissions and transmit
+//! security. No source-match table (`SRC_MATCH`), see `radio.rs`.
 //!
-//! Energy scan is not exposed by esp-ieee802154 0.8's public API; the trait's
-//! default implementation returns `RSSI_INVALID` and energy scans report no
-//! results rather than fake readings. Full energy scan support requires a
-//! future esp-ieee802154 release or a direct HAL extension.
+//! Energy scan is not exposed by the driver's public API; the trait's default
+//! implementation returns `RSSI_INVALID` and energy scans report no results
+//! rather than fake readings.
 //!
-//! # BLE coexistence
+//! # BLE next to 802.15.4
 //!
-//! esp-ieee802154 0.8.0 does not support Wi-Fi/BLE coexistence. The Matter
-//! light firmware (Phase 17d) requires a separate path that integrates with
-//! the ESP coexistence framework.
+//! The 802.15.4 driver is brought up on first use only, so BLE commissioning
+//! has the RF front end to itself until Thread starts. esp-radio does not count
+//! the 802.15.4 driver as a radio user: a firmware with BLE must not drop its
+//! last `BleConnector` while Thread runs (the Matter light keeps it for good).
 //!
 //! # Firmware requirements
 //!
 //! The firmware crate must:
-//! - Provide an `embassy-time` driver compatible with version 0.5 (e.g. via
-//!   the `esp-hal-embassy` integration crate).
-//! - Enable `esp-hal/unstable` (required by `esp-ieee802154`).
-//! - Provide a `critical-section` implementation (normally via
-//!   `esp-hal`'s default features or `critical-section/restore-state-bool`).
+//! - Start `esp-rtos` (`esp_rtos::start`, with its `embassy` feature for the
+//!   executor and the `embassy-time` driver) and provide an `esp-alloc` heap
+//!   for esp-radio.
+//! - Enable `esp-hal/unstable` and `esp-radio/unstable`.
+//! - Embed the ESP-IDF app descriptor (`esp_bootloader_esp_idf::esp_app_desc!()`)
+//!   and be flashed with espflash 4 or probe-rs: the bootloader of espflash 3
+//!   does not start esp-hal 1.x images.
+//! - Hand the `FLASH` peripheral to `EspFlash::init` before using `EspFlash`.
 //!
 //! # Build commands
 //!

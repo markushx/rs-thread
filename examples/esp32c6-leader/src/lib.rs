@@ -87,11 +87,12 @@ pub fn init(_spawner: &Spawner) -> Board {
     esp_rtos::start(timg0.timer0, p.FROM_CPU_INTR0);
 
     // 802.15.4 radio (esp-radio enables the PHY and modem clocks itself).
-    let ieee = esp_radio::ieee802154::Ieee802154::new(p.IEEE802154);
+    let ieee = p.IEEE802154;
     let radio = EspRadio::new(ieee);
 
     // Flash accessor: points at the reserved settings region at the end of flash.
-    let flash = EspFlash::new(p.FLASH, flash::THREAD_START);
+    EspFlash::init(p.FLASH);
+    let flash = EspFlash::new(flash::THREAD_START);
 
     // UART0 on the standard pins (TX=GPIO16, RX=GPIO17 on DevKitC-1 and NanoC6).
     let uart = Uart::new(p.UART0, esp_hal::uart::Config::default())
@@ -149,7 +150,8 @@ pub const DATASET_TLVS: [u8; 95] = [
     0xb1, 0xd0, // PSKc
     0x05, 0x10, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
     0xee, 0xff, // network key
-    0x07, 0x08, 0xfd, 0xd7, 0x34, 0x92, 0x7a, 0x6a, 0x01, 0x1c, // mesh-local prefix fdd7:3492:7a6a:011c::
+    0x07, 0x08, 0xfd, 0xd7, 0x34, 0x92, 0x7a, 0x6a, 0x01,
+    0x1c, // mesh-local prefix fdd7:3492:7a6a:011c::
     0x0c, 0x04, 0x02, 0xa0, 0xf7, 0xf8, // security policy
     0x0e, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, // active timestamp
     0x01, 0x02, 0x5b, 0x69, // PAN ID 0x5b69

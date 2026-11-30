@@ -7,12 +7,12 @@
 
 use defmt::info;
 use defmt_rtt as _;
-use esp_println::println;
 use embassy_executor::Spawner;
 use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_time::Timer;
 use esp_backtrace as _;
+use esp_println::println;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 use esp32c6_leader::{Board, ext_address, flash};
@@ -44,7 +44,10 @@ async fn main(spawner: Spawner) {
         boot_button,
         ..
     } = esp32c6_leader::init(&spawner);
-    println!("rs-thread: board init done, MAC={:02X?}", esp_hal::efuse::base_mac_address().as_bytes());
+    println!(
+        "rs-thread: board init done, MAC={:02X?}",
+        esp_hal::efuse::base_mac_address().as_bytes()
+    );
 
     // Factory reset if BOOT button is held at startup.
     if flash::factory_reset_requested(&boot_button).await {
@@ -97,7 +100,10 @@ async fn main(spawner: Spawner) {
                 rloc.0,
                 defmt::Display2Format(&eid)
             );
-            println!("rs-thread rloc16={:#06x} tx={} rx={}", rloc.0, c.tx_total, c.rx_total);
+            println!(
+                "rs-thread rloc16={:#06x} tx={} rx={}",
+                rloc.0, c.tx_total, c.rx_total
+            );
             info!(
                 "mac: tx_total {} tx_beacon {} tx_data {} tx_err_cca {} rx_total {} rx_beacon_req {}",
                 c.tx_total, c.tx_beacon, c.tx_data, c.tx_err_cca, c.rx_total, c.rx_beacon_request,

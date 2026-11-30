@@ -61,6 +61,30 @@ service-layer libs, ARM CMSIS), so there is no large git fetch — the nrf52840
 build links only `libnrf-802154-sl.a` (~53 KB) plus the nrf52840 MDK/CMSIS
 headers. See `crates/rs-thread-nrf/src/lib.rs` for the full backend notes.
 
+## Building the ESP32-C6 firmware
+
+`examples/esp32c6-leader` and `examples/esp32c6-light` use esp-hal ~1.2,
+esp-rtos 0.4 and esp-radio 1.0.0-beta.1 (802.15.4 and BLE); target
+`riscv32imac-unknown-none-elf`.
+
+- Flash with **espflash 4.x** (`cargo install espflash --locked`): espflash 3.x
+  writes a bootloader that does not start esp-hal 1.x images (no output at
+  all). probe-rs works for the leader but times out writing the light's image.
+- After espflash the USB-JTAG debug module may stop answering
+  (`Timeout during DMI access`) until the board is power-cycled, so RTT is
+  unavailable. The light can log defmt over the USB serial port instead:
+
+```sh
+cd examples/esp32c6-light
+cargo build --release --no-default-features --features ble,log-serial
+espflash flash --chip esp32c6 --port /dev/cu.usbmodem<ESP> --non-interactive \
+  --monitor --log-format defmt <target-dir>/riscv32imac-unknown-none-elf/release/esp32c6-light
+```
+
+- `espflash erase-flash` before re-commissioning (the light keeps its fabric
+  and Thread settings in flash); commission with chip-tool over BLE
+  (`pairing code-thread <node> hex:<dataset> 34970112332`).
+
 ## Links
 
 OpenThread: <https://github.com/openthread/openthread>
