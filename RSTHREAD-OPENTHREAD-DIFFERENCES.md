@@ -628,7 +628,7 @@ The SRP server (OT `Srp::Server`) and the DNS-SD answers from the SRP registrati
 |------|------------|-----------|-----|----------------|
 | Storage | heap lists | `SrpServer<H, S, U>`: 8 hosts, 16 services in total, 8 services per update message in the instance (`SRP_SERVER_HOSTS`, `_SERVICES`, `_UPDATE_SERVICES`); names at most 128 bytes in wire format, 6 subtypes, 8 addresses, TXT at most 256 bytes; about 25 kB RAM in the `Instance` | no heap | an update that does not fit is answered SERVFAIL (OT: never); `test_srp_register_500_services` fails (it also fails against OpenThread in the simulator) |
 | Advertising proxy, service update handler | optional | none: every valid update is committed at once | no mDNS | none |
-| Duplicate delete-all record for a service in one update | silently ends the section, see OPENTHREAD-OBSERVATIONS.md | rejected with FORMERR | OT's behaviour is accidental | such a message is malformed anyway |
+| Duplicate delete-all record for a service in one update | silently ends the section and answers ServFail later, see OPENTHREAD-OBSERVATIONS.md | rejected with Refused (RFC 9665 3.3.1.2, 3.3.2) | OT's behaviour is accidental | such a message is malformed anyway |
 | Address cache snooping (`UpdateAddrResolverCacheTable`) | adds the registered addresses to the address cache | not done | no cache API | the first query to a registered address may need an address query |
 | Auto-enable, fast start mode (`srp server auto`, `faststart`) | yes | not implemented | no border routing | none |
 | Response counters | `otSrpServerGetResponseCounters` | not kept | scope | none |

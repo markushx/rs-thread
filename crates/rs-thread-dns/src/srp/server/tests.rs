@@ -449,3 +449,80 @@ fn dnssd_answers_browse_resolve_and_nxdomain() {
     run(&s, &mut dns, &mut ctx);
     assert_eq!(ctx.failed.pop(), Some(crate::client::DnsError::NotFound));
 }
+
+/// `m` with `extra` (a raw record) appended to the update section, re-signed
+/// with the key of client seed 1, so the update is authentic again and only
+/// the added record can make it fail.
+fn with_extra_update(m: &[u8], extra: &[u8]) -> Vec<u8> {
+    let (mut p, h) = Parser::new(m).unwrap();
+    p.question().unwrap();
+    for _ in 0..h.ns {
+        p.record().unwrap();
+    }
+    let upd_end = p.offset();
+    let mut out = m[..upd_end].to_vec();
+    out.extend_from_slice(extra);
+    out.extend_from_slice(&m[upd_end..]);
+    let ns = h.ns + u16::from(!extra.is_empty());
+    out[8..10].copy_from_slice(&ns.to_be_bytes());
+
+    // Re-sign as the client does: SIG rdata less the signature, the signer
+    // name, the header without the SIG, the message up to the SIG.
+    let (mut p, h) = Parser::new(&out).unwrap();
+    p.question().unwrap();
+    for _ in 0..h.ns + 1 {
+        p.record().unwrap();
+    }
+    let sig_off = p.offset();
+    let sig = p.record().unwrap();
+    let fixed = &sig.rdata[..crate::rdata::SIG_FIXED_LEN];
+    let signer = Name::new(&out, sig.rdata_off + crate::rdata::SIG_FIXED_LEN);
+    let signer = WireName::from_msg(&signer).unwrap();
+    let mut hdr = [0u8; HEADER_LEN];
+    hdr.copy_from_slice(&out[..HEADER_LEN]);
+    hdr[10..12].copy_from_slice(&(h.ar - 1).to_be_bytes());
+    let mut sha = SoftCrypto.sha256();
+    sha.update(fixed);
+    sha.update(signer.as_bytes());
+    sha.update(&hdr);
+    sha.update(&out[HEADER_LEN..sig_off]);
+    let digest = sha.finalize();
+    let s = SoftCrypto
+        .sign_digest(&SecretKey([1; 32]), &digest)
+        .unwrap();
+    let l = out.len();
+    out[l - SIGNATURE_LEN..].copy_from_slice(&s);
+    out
+}
+
+#[test]
+fn duplicate_delete_all_for_a_service_is_refused() {
+    let mut c = Client::new(1, "h", &[("i", "_a._tcp")]);
+    let m = c.message();
+
+    // The raw "Delete All RRsets" record of the service instance `i`.
+    let (mut p, h) = Parser::new(&m).unwrap();
+    p.question().unwrap();
+    let mut dup = None;
+    for _ in 0..h.ns {
+        let start = p.offset();
+        let rec = p.record().unwrap();
+        let n = WireName::from_msg(&rec.name).unwrap();
+        if is_delete_all(&rec) && n.as_bytes().starts_with(&[1, b'i']) {
+            dup = Some(m[start..p.offset()].to_vec());
+        }
+    }
+    let dup = dup.unwrap();
+
+    // Control: re-signing alone keeps the update valid.
+    let ok = with_extra_update(&m, &[]);
+    assert_eq!(send(&mut Srv::new(), t(1), &ok).0.rcode, rcode::SUCCESS);
+
+    // RFC 9665 3.3.1.2: exactly one "Delete All RRsets From A Name" per
+    // Service Description Instruction; a DNS Update with anything else is
+    // not an SRP Update and is refused (3.3.2).
+    let mut s = Srv::new();
+    let (r, _) = send(&mut s, t(1), &with_extra_update(&m, &dup));
+    assert_eq!(r.rcode, rcode::REFUSED);
+    assert!(s.hosts().next().is_none());
+}

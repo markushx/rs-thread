@@ -888,9 +888,12 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
                 }
                 if let Some(i) = pend.find(&name) {
                     if pend.services[i].delete_all {
-                        // OT silently ends the section here and then reads the
-                        // rest from the wrong offset; reject instead.
-                        return Err(FORMERR);
+                        // A Service Description has exactly one "Delete All
+                        // RRsets From A Name" (RFC 9665 3.3.1.2), so this is
+                        // not an SRP Update: Refused (3.3.2). OT ends the
+                        // section here without an error and fails later on
+                        // the wrong offset (ServFail).
+                        return Err(REFUSED);
                     }
                     pend.services[i].delete_all = true;
                 }

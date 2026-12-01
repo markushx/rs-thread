@@ -98,10 +98,22 @@ known short address differs from a 0x0000 destination.
   `VerifyOrExit(!service->mParsedDeleteAllRrset)` without assigning an error, so
   the function returns success without the final checks and without advancing
   `aMetadata.mOffset`. `ProcessAdditionalSection` then reads the OPT and SIG
-  records from the start of the update section.
-- **Assessment:** accidental; the result is a parse failure further on. It
-  cannot make a signature verify that does not.
-- **rs-thread:** rejects the message with FORMERR
+  records from the start of the update section. Still present in `v2026.12.0`
+  (`src/core/net/srp_server.cpp:1299`).
+- **Assessment:** accidental and not a vulnerability. The first update record's
+  name must lie in the SRP domain (checked by
+  `ProcessServiceDiscoveryInstructions` before), so it does not fit the 2-byte
+  root-name buffer of the OPT parse: the update always fails with
+  `kErrorNoBufs`, answered SERVFAIL, and no state changes. RFC 9665 requires
+  Refused: a Service Description has exactly one "Delete All RRsets From A
+  Name" (3.3.1.2), anything else is not an SRP Update (3.3.2). Thread 1.4.1
+  defines no other code (14.3.1.1.2 refers to RFC 9665). Fix:
+  `VerifyOrExit(!service->mParsedDeleteAllRrset, error = kErrorFailed)`, which
+  maps to Refused like the checks after the loop. Neither the OpenThread nor
+  the rs-thread SRP client can send such an update (one record per service,
+  duplicate services are refused when added; instance names differing only in
+  case fail earlier at the second PTR record, Refused).
+- **rs-thread:** rejects the message with Refused
   (`crates/rs-thread-dns/src/srp/server.rs`, `service_description`).
 
 ## SRP server: the signer name of the SIG(0) record is not checked
