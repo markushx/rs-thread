@@ -8,7 +8,7 @@
 //! - [`run_backend`]: a [`CryptoBackend`] that is also an [`EcdsaP256`]
 //!   (AES block, SHA-256, HMAC, AES-CMAC, CCM*, key derivation, PSKc,
 //!   ECDSA).
-//! - [`run_curve`] (feature `ecjpake`): a [`P256`] curve implementation
+//! - `run_curve` (feature `ecjpake`): a `P256` (`ecjpake::P256`) curve implementation
 //!   (point and scalar arithmetic, point validation, the EC-JPAKE
 //!   self-test).
 //!

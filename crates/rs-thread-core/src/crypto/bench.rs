@@ -8,7 +8,7 @@
 //! - [`run_backend`]: AES-128 block, CCM* of a 127-byte frame (M = 4, the
 //!   MAC case), SHA-256 / HMAC-SHA256 / AES-CMAC of 1 KiB, ECDSA sign and
 //!   verify (a [`CryptoBackend`] that is also an [`EcdsaP256`]).
-//! - [`run_curve`] (feature `ecjpake`): P-256 `mul_base` and `mul`, one
+//! - `run_curve` (feature `ecjpake`): P-256 `mul_base` and `mul`, one
 //!   EC-JPAKE round one and one round two (both sides of the round).
 //!
 //! Iteration counts ([`Iterations`]) default to values that keep each case
