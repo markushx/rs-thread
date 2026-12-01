@@ -45,10 +45,10 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` not planned
 - [x] Error type, result conventions, zero-copy byte reader/writer (`bytes`-like, no alloc)
 - [x] Timer service (sans-IO, caller passes `now`): µs `Instant`/`Duration`, fixed-capacity `TimerQueue`, Trickle timer (RFC 6206 + OT plain mode)
   - [x] Platform clock/alarm trait: `rs_thread_platform::time::{Clock, Alarm}`, embassy-time implementations in `rs-thread-embassy` / `rs-thread-nrf`
-  - [ ] `Trickle::set_interval_max` (OT `SetIntervalMax`) when MPL/advertisements need it
+  - [x] `Trickle::set_imax` (OT `TrickleTimer::SetIntervalMax`): raises values below `Imin`, restarts a running interval longer than the new `Imax`
 - [x] Message buffer pool (fixed slots, headroom for prepends, intrusive priority queue, no `unsafe`) like OT `MessagePool`
 - [x] Settings: OT-compatible `SettingsKey`s, `NetworkInfo`/`ParentInfo` codecs (OT byte layout); `rs_thread_platform::SettingsStore` + `RamSettings`
-  - [ ] `ChildInfo` and dataset codecs (with MLE / MeshCoP)
+  - [x] `ChildInfo` codec (OT `Settings::ChildInfo` layout); datasets are stored as raw TLVs like OT and parsed with `rs_thread_meshcop::dataset::Dataset::from_tlvs`
 - [x] Crypto trait: AES-128-CCM*, AES-CMAC/HMAC-SHA256, KDF (Thread key derivation §7), PBKDF2-CMAC for PSKc, EC-JPAKE + DTLS 1.2 deps; software impls (RustCrypto) + HW-accelerated backends (nrf CryptoCell/ESP AES)
   - [x] `rs_thread_core::crypto`: `CryptoBackend` trait, CCM* (M=0/4/8/16), MAC/MLE nonces, MAC/MLE/TREL keys, HKDF, TLS 1.2 PRF, KEK, PBKDF2-AES-CMAC-PRF-128/PSKc, `soft-crypto` backend; spec + OT unit-test vectors
   - [ ] HW backends (Phase 12)
@@ -69,7 +69,6 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` not planned
 - [x] CSL receiver (SSED) and transmitter (parent) + enhanced ACK with CSL IE (Thread 1.2+): sample windows (`ReceiveAt` / software sampling), phase math, CSL IE update + re-secure per attempt, per-child sync from CSL IEs, timed indirect tx with guard times
   - [x] CSL IE in MAC-built data polls (2015 poll frame with the CSL IE, no retransmission, 15 failures tolerated, retx period bounded by the CSL period, keep-alive timer reset by acknowledged CSL frames; the MLE bounds the poll period by the CSL timeout)
   - [x] CSL synchronized timeout, CSL Channel / Accuracy TLVs, child CSL parameters from MLE (`rs_thread_mle::csl`, `Child::csl_*`, Phase 9c)
-  - [ ] CSL broadcast / wake-up frame (TL2 wake-up coordinator and end device, Thread 1.4): the wake-up frame builder / parser, Rendezvous Time / Connection IEs and the Wake-up Channel TLV exist; the wake-up transmit sequence (OT `WakeupTxScheduler`), the wake-up listen window and the rendezvous with the Parent Request still need to be built (Phase 9)
   - [x] Hardware-ACK radios: CSL IE in hardware enh-ACKs needs the schedule only (`set_csl` done; verified on the nRF52840 against OpenThread)
   - [ ] Hardware-ACK radios: link-metrics IE needs a trait method (`configure_enh_ack_probing`)
 - [x] Enh-ACK based Link Metrics probing, MAC part: per-initiator metric config, Thread vendor IE in enh-ACKs, initiator-side decode (`Event::EnhAckLinkMetrics`)
@@ -77,17 +76,16 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` not planned
 - [x] Unit tests against OT frame vectors (`tests/unit/test_mac_frame.cpp` vectors)
 - [x] Wire `KeyManager` into the MAC/driver (push `mac_keys()`/frame counter to radios with HW tx security, feed back used counters), end-to-end secured data frame + enh-ACK + key sequence switch tests
 - [x] Const-generic capacities for MAC queues (`Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ>`, defaults 4/8/8/4/32/8)
-  - [ ] Capacities of the enh-ACK probing tables (fixed 8)
+  - [ ] Capacities of the enh-ACK probing tables (fixed 8, `ENH_ACK_PROBING_LEN`): OT sizes the subject table (platform `utils/link_metrics.cpp` pool) with `OPENTHREAD_CONFIG_MLE_LINK_METRICS_MAX_SERIES_SUPPORTED`, default `MLE_MAX_CHILDREN` (10), and keeps initiator state per neighbor; make both tables const generics of `Mac` like `CSL_CHILD_LEN` and size them from the `Instance` child table (`config::CHILDREN`)
 - [x] Verify CSL timing against OpenThread on a simulated radio medium: `rs_thread_sim::vt` has a virtual radio clock; the MAC samples the CSL windows and builds the enhanced ACKs with the CSL IE as OpenThread's simulation radio does; mixed tests `crates/rs-thread-sim/tests/csl.rs` (rs-thread SSED under an OpenThread parent, OpenThread SSED under an rs-thread parent, both ends rs-thread: attach, CSL synchronized, pings both ways inside one CSL period without data polls, fragmented pings, CSL channel change, CSL off) and the cert cases `v1_2_LowPower_5_3_01_SSEDAttachment` (all runs pass) and `v1_2_test_csl_transmission` (see `docs/test-status.md`)
-  - [ ] The simulated radio has no timed receive / transmit (`RECEIVE_TIMING`, `TRANSMIT_TIMING`): that path of the MAC (`ReceiveAt`, `SetCsl`, radio-timed tx) is covered by unit tests only
 
 ## Phase 3 – 6LoWPAN adaptation (§3.3–3.5, RFC 4944/6282)
 
 - [x] IPHC / NHC (UDP) compression & decompression with context IDs (`rs_thread_lowpan::iphc`: stateless/stateful unicast and multicast, TF/NH/HLIM, NHC UDP/Hop-by-Hop/IP-in-IP, `ContextProvider` trait + `ContextTable`, ECN helpers)
   - [x] Network Data implementing `ContextProvider` (Phase 7b, `rs_thread_mesh::netdata::consumers::NetDataContexts`; context 0 = mesh-local prefix is built in, `ContextTable::set_mesh_local` stays for other users)
-  - [ ] Compression of Destination Options / Routing / Fragment extension headers (OT only compresses Hop-by-Hop; others are sent inline)
+  - [-] Compression of Destination Options / Routing / Fragment extension headers: not planned, same as OT (OT only compresses Hop-by-Hop; others are sent inline)
 - [x] Mesh header, fragmentation header, reassembly with timeouts (`mesh`, `frag`, `reassembly`: `MeshHeader`, `FragmentHeader`, sans-IO `Fragmenter`, fixed-capacity `Reassembler`, 2 s timeout like OT)
-  - [ ] Out-of-order reassembly (OT drops out-of-order fragments; so do we)
+  - [-] Out-of-order reassembly: not planned, same as OT (OT drops out-of-order fragments; so do we)
   - [x] Sleepy-device reassembly rules (clear list on new secure first fragment / mismatch): `Reassembler::set_sleepy`, set by the forwarder from the device mode on every fragment; a sleepy device keeps one datagram, a secure first fragment or an unmatched secure next fragment drops the rest like OT `HandleFragment`
   - [x] Reassembling and queueing the Tx side (`Fragmenter` frames -> MAC) is done by the mesh forwarder and the `Instance` (frames wait in a bounded queue for room in the MAC transmit queue)
   - [ ] MLE messages that need fragmentation must be link-secured (`MeshForwarder` retry with security) and delay-aware queue management (Phase 6)
@@ -123,7 +121,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` not planned
 - [x] CoAP (RFC 7252) no_std: message codec (`rs_thread_coap::message`), sans-IO endpoint (`endpoint`): confirmable retransmission, separate responses, RST/empty ACK, multicast NON, resource table, duplicate detection + response cache; differential tests against `coap-lite`
   - [ ] Block-wise transfer (RFC 7959) and Observe: off in OT's default config; only the `BlockOption` codec exists
 - [x] TMF agent on UDP 61631 (`rs_thread_coap::tmf`): URI list, DSCP/priority mapping, `IsTmfMessage` filtering, handler dispatcher, `UdpSockets` receiver registration
-  - [ ] Registering more TMF resources than the agent's capacity must return an error (today `register_uris` / `set_tmf_extension` in `rs-thread-instance` ignore the failure, and the extra URIs are silently not served; found when the Network Diagnostics URIs pushed the agent past 16 resources)
+  - [ ] Registering more TMF resources than the agent's capacity must return an error (today `register_uris` / `set_tmf_extension` in `rs-thread-instance` ignore the failure, and the extra URIs are silently not served; found when the Network Diagnostics URIs pushed the agent past 16 resources). OT has no such limit: `Tmf::Agent::HandleResource` dispatches the built-in URIs with a `switch` on `UriFromPath` (no table), and extra resources (`Coap::AddResource`) go into an intrusive `LinkedList<Resource>` owned by the caller. Equivalent here: match the built-in `Uri`s in code, keep the table only for `set_tmf_extension` URIs and make that return `Result`
   - [x] `/a/aq`, `/a/an`, `/a/ae` wired to `resolver::ResolverEvent` and `/a/as`, `/a/ar` handlers (Phase 7a, `rs-thread-mesh`)
   - [x] MeshCoP and Network Data handlers (`/a/sd`, `/c/*`, `/n/*`) wired in `rs-thread-instance/src/tmf.rs`
 - [x] Phase 5b: DTLS 1.2 + EC-JPAKE (CoAPS for commissioning, ADR 0001): `rs_thread_core::crypto::ecjpake` (feature `ecjpake`, RustCrypto `p256`, all mbedTLS self-test vectors), crate `rs-thread-dtls` (sans-IO DTLS 1.2, `TLS_ECJPAKE_WITH_AES_128_CCM_8` only, client + server, cookies, retransmission, fragmentation, KEK) and `rs_thread_dtls::coaps::Coaps` behind `rs_thread_coap::endpoint::SecureTransport`; manually interop-tested against mbedTLS 3.6.0 `ssl_server2`/`ssl_client2`
@@ -250,7 +248,6 @@ Security-relevant decisions for the review before M4:
 - [x] Multicast Listener Registration (MLR) (1.2): `mlr` (device and child groups, `/n/mr`, timeouts, reregistration, failed addresses, `MlrState` in `Child`)
   - [x] Commissioner MLR (`mlr reg`: Commissioner Session ID / Timeout TLVs; end devices with a Thread 1.1 parent register through the service ALOC)
 - [x] Enhanced CSL (Phase 9c): SSED child side (`rs_thread_mle::csl`: parameters, parent metric, poll period, response wait), parent side (`Child` CSL state, CSL timeout, `MleEnv::{csl_clock_accuracy, csl_child_update, csl_child_desync}`, `Mle::child_csl_synchronized`), CSL frame hand-over to the MAC (`rs_thread_mesh::indirect`), CSL IE in data polls (`rs_thread_mac`)
-  - [ ] CSL wake-up (Thread 1.4): wake-up coordinator and wake-up end device (see the Phase 2 item)
   - [x] Glue in the `Instance` and end-to-end test: CSL IE receptions (frames and data polls) reach `Mle::child_csl_synchronized` and start the MAC's CSL child tracking (`Mac::csl_child_sample`), `csl_flush` / `parent_frame_received` / `Mac::set_csl` are called, the MAC puts the CSL IE into every frame an SSED sends to its parent, MLE messages of a CSL receiver are link-secured (OT `MeshForwarder` rule), the forwarder leaves room for the CSL IE (`CSL_IE_OVERHEAD`), frames for a CSL child wait in the MAC as 2015 frames until its window, a retransmitted frame with a CSL IE triggers a data poll; end-to-end over the virtual-time medium (`rs-thread-sim/tests/csl.rs`)
   - [x] `v1_2_test_csl_transmission` with the leader OpenThread and the SSED rs-thread ends at the last step: after the leader was away for longer than the timeout and came back, no Child Update Request of the SSED is seen within 5 s (the child counted no link failures of its parent: data polls without ACK now count, 4 in a row, 15 with CSL, and the child detaches and attaches anew like OT `UpdateNeighborOnSentFrame`; the data frames to the parent do not count yet)
   - [x] Live CSL period change on the nRF52840: the timed receive windows started 0.4 to 0.9 ms late (the backend moved a window handed over less than 3 ms ahead; the executor latency from the MAC timer to the driver call ate the margin), so the parent's frames were missed after the attach and after every change; the MAC timer lead of the Nordic backend is 5000 us now; 500 -> 100 -> 200 -> 1000 -> 500 ms, 50 of 50 pings at each period, no unacked parent frame (docs/csl-hardware.md)
@@ -523,7 +520,6 @@ The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread
   - `esp-println` added for UART diagnostics alongside `defmt-rtt`
 - [ ] Hardware interop against `ot-cli-ftd` on a second board (ESP32-C6-DevKitC-1 as OT node, or nRF52840 DK) — attach as child to ot-br-posix and to `rsthread-br-posix` done (`docs/esp32c6-hardware.md`); the protocol below is open:
   - Child attach, router upgrade, pings both ways, leader reset / partition merge; same 12-min protocol as nRF interop
-  - [ ] CSL interop (rs-thread SSED under an OT parent; OT SSED under rs-thread parent) if `EspRadio` advertises `TIMED_RECEIVE` / `CSL_RECEIVER` caps
 - [ ] Thread-cert pass-rate with ESP32-C6 in virtual time (`rs-thread-cli-vt` built for `riscv32imac`):
   - 5.x / 9.x all-OT, each-node, all-rs-thread; LowPower (SED/SSED); same harness as `crates/rs-thread-sim/tests/thread_cert.rs`
   - [ ] Update `docs/test-status.md` with ESP32-C6 results
@@ -535,7 +531,7 @@ The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread
 
 ## Phase 18 – Maintenance
 
-- [ ] Align with current OpenThread main branch
+- [ ] Align with current OpenThread main branch / v2026.12.0 tag
 - [ ] Align with later Thread versions
 - [x] Flash / RAM analysis of the nRF52840 firmware (`docs/flash-ram-analysis.md`, scripts in `tools/size-analysis/`): no excess monomorphization; `joiner` feature (instance, meshcop, embassy) and `dns-client` feature of `rs-thread-matter`, both off in the firmware (light -55.9 kB flash, -16.2 kB RAM; leader -47.4 kB flash, -8.2 kB RAM); `node` binary of the leader builds again (`ping` feature)
 - [ ] Release profile of the firmware: `opt-level = "z"` (light -87 kB flash, measured), `DEFMT_LOG = "warn"` (-7 kB), `--cfg sha2_backend_soft="compact"` (-7 kB); check on the DK first: PASE / CASE time and MRP retransmissions with the slower crypto, stack high-water
@@ -549,6 +545,16 @@ The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread
 - [ ] Software MAC paths that are dead with a radio that does them in hardware (`radio-nrf802154`: CSMA-CA, software ACK, frame security; about 5 kB in the leader): the MAC chooses at run time from `SoftMacNeeds`, a feature split would let the Nordic build drop them
 - [ ] Const-generic cores (`BufPool<N, SIZE>`, `coap::Endpoint<..>` capacities) on slices so one copy serves every capacity (~2.5 kB)
 - [ ] Per-crate builds with feature subsets fail (unified workspace builds hide it): `cargo check -p rs-thread-mle --tests` (test-support uses link-metrics / CSL APIs), `-p rs-thread-mac --no-default-features --features csl` (`VendorIe` import), `rs-thread-cli` with single groups (`settings.rs` CSL calls without `csl`, `dns.rs` uses `crate::srp` without `srp`, `netdata.rs` publisher without `border-router`) — so the leader's `cli` firmware does not build with `cli-all`; `rs-thread-embassy --no-default-features --features ftd --tests` (`rs-thread-sim` `RadioAction::SetCsl` / `ReceiveAt` not matched)
+
+## Phase 19 – CSL (blocked)
+
+**Blocked by** Phase 18 "Align with current OpenThread main branch / v2026.12.0 tag": OT's wake-up code (`src/core/mac/wakeup_tx_scheduler.*`, `src/core/mac/sub_mac_wed.cpp`, `src/core/config/wakeup.h`, the wake-up parts of `Mle` / `Mac` / `SubMac`) is still moving; build these items against the aligned OT version. The CSL receiver / transmitter, enhanced CSL and the CSL hardware tests are done (Phases 2, 9 and 12).
+
+- [ ] CSL broadcast / wake-up frame (TL2 wake-up coordinator and end device, Thread 1.4): the wake-up frame builder / parser, Rendezvous Time / Connection IEs and the Wake-up Channel TLV exist; still to build:
+  - [ ] Wake-up coordinator: the wake-up transmit sequence (OT `WakeupTxScheduler`, `OPENTHREAD_CONFIG_WAKEUP_COORDINATOR_ENABLE`), connection retries, the rendezvous with the Parent Request
+  - [ ] Wake-up end device: the wake-up listen window (OT `SubMac` WED, `OPENTHREAD_CONFIG_WAKEUP_END_DEVICE_ENABLE`) and the attach after a wake-up frame
+- [ ] Timed receive / transmit in the simulated radio (`RECEIVE_TIMING`, `TRANSMIT_TIMING`): that path of the MAC (`ReceiveAt`, `SetCsl`, radio-timed tx) is covered by unit tests only
+- [ ] ESP32-C6: CSL interop (rs-thread SSED under an OT parent; OT SSED under rs-thread parent) if `EspRadio` advertises `TIMED_RECEIVE` / `CSL_RECEIVER` caps
 
 ## Milestones
 
