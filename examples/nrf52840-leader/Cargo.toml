@@ -48,6 +48,11 @@ cli-all = [
 # RCP firmware (`rcp` binary): the radio behind Spinel on the DK's VCOM UART.
 rcp = ["dep:rs-thread-ncp"]
 
+# `cryptobench` binary: conformance suite + benchmark of the crypto backend
+# (`rs-thread-core` features `conformance`, `bench`, `ecjpake`); the other
+# binaries do not include them.
+cryptobench = ["rs-thread-core/conformance", "rs-thread-core/bench", "rs-thread-core/ecjpake"]
+
 # Test aid: behave as if Button 1 were held at boot (factory reset on every start).
 test-factory-reset = []
 
@@ -91,6 +96,11 @@ required-features = ["ping"]
 name = "cli"
 path = "src/bin/cli.rs"
 required-features = ["cli"]
+
+[[bin]]
+name = "cryptobench"
+path = "src/bin/cryptobench.rs"
+required-features = ["cryptobench"]
 
 [[bin]]
 name = "rcp"
