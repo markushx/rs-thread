@@ -55,7 +55,7 @@ Keep this file up to date with every change that deviates from OpenThread.
 | Key sequence decrease | Possible via API | `set_key_sequence` rejects a lower value; only `set_network_key` / `restore` may lower it | Thread §7.1.3 | none |
 | Frame counter exhaustion | Wraps | Never uses `0xffffffff`; returns `InvalidState` when exhausted | Never reuse a nonce | none |
 | Replay counters | `u32` | Stored as `u64`, so receiving `0xffffffff` does not let a counter of `0` pass afterwards | Replay safety | stricter |
-| Minimum key rotation time | 2 h | 1 h | Thread spec minimum | none |
+| Minimum key rotation time | 2 h | 2 h (`MIN_KEY_ROTATION_HOURS`), as OT | Security Policy TLV (8.10.1.15): at least 2, a received 0 or 1 is read as 2; 7.1.2 says 1 h, an inconsistency in the spec | none |
 | Key switch guard | Hourly countdown | Deadline-based (`Instant`), same effective behaviour | Sans-IO timers | none |
 | Rx security-level policy | Only ENC-MIC-32 | Default only ENC-MIC-32; optional `Authenticated` policy accepts any level with a MIC, never level 4 (ENC without MIC) | Configurable, still safe | none |
 | Order of replay check | Before decryption | After decryption (contract returns `RxSecurityInfo`; replay state lives in the neighbor table) | Layering; same outcome, only costs a CCM on replayed frames | none |
