@@ -396,7 +396,7 @@ Security-relevant decisions for the review before M4:
 
 - [x] Add Github actions to build and release with trusted publishing
 - [x] Push to Github (PR #10 merged)
-- [ ] Release crates to crates.io (blocked: rs-matter git dep, not yet on crates.io)
+- [ ] Release crates to crates.io
 - [x] Announce / Market rs-thread (email drafts: announcement for rs-matter / embedded Rust community, OpenThread bug findings, Thread Group spec issues)
 
 ## Phase 16 – Port ot-br-posix
