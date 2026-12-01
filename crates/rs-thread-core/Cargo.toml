@@ -22,6 +22,9 @@ soft-crypto = ["dep:aes", "dep:cmac", "dep:hmac", "dep:sha2"]
 ecjpake = ["dep:p256"]
 # ECDSA P-256 / SHA-256 signing (`crypto::ecdsa`, SRP SIG(0)); RustCrypto `p256`.
 ecdsa = ["dep:p256", "p256/ecdsa"]
+# Backend conformance suite (`crypto::conformance`): the known-answer vectors
+# as run-time checks for any `CryptoBackend` / `EcdsaP256` / `P256`.
+conformance = []
 defmt = ["dep:defmt"]
 log = ["dep:log"]
 
