@@ -110,7 +110,10 @@ async fn main(spawner: Spawner) {
     bench::run_curve(&SoftP256, &SoftCrypto, &mut clock, &iters, &mut results);
     log_results(&results, clock.ticks_per_sec());
 
-    info!("cryptobench done: conformance {}", if ok { "OK" } else { "FAILED" });
+    info!(
+        "cryptobench done: conformance {}",
+        if ok { "OK" } else { "FAILED" }
+    );
     loop {
         embassy_time::Timer::after_secs(60).await;
     }
