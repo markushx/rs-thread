@@ -25,6 +25,9 @@ ecdsa = ["dep:p256", "p256/ecdsa"]
 # Backend conformance suite (`crypto::conformance`): the known-answer vectors
 # as run-time checks for any `CryptoBackend` / `EcdsaP256` / `P256`.
 conformance = []
+# Timing harness for crypto backends (`crypto::bench`); the P-256 / EC-JPAKE
+# cases need `ecjpake`.
+bench = []
 defmt = ["dep:defmt"]
 log = ["dep:log"]
 
