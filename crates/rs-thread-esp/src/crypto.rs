@@ -2,42 +2,47 @@
 //!
 //! # `EspCrypto`
 //!
-//! A [`rs_thread_core::crypto::CryptoBackend`] that uses the ESP32-C6 AES
-//! hardware accelerator for all AES-128 block operations (CCM*, CMAC) and the
-//! RustCrypto software backend for SHA-256 and HMAC-SHA256:
+//! A [`rs_thread_core::crypto::CryptoBackend`] that uses the ESP32-C6 AES and
+//! SHA accelerators:
 //!
 //! | Operation  | Backend  |
 //! |------------|----------|
-//! | AES-128    | HW (`esp-hal::aes::Aes`)             |
-//! | AES-CMAC   | HW AES block + software CMAC driver  |
-//! | SHA-256    | Software (`sha2`)                    |
-//! | HMAC-SHA256| Software (`hmac`)                    |
+//! | AES-128    | HW (`esp-hal::aes::Aes`), software if not initialised |
+//! | AES-CMAC   | HW AES block + generic CMAC driver                    |
+//! | SHA-256    | HW (`esp-hal::sha::Sha`), shared, see [`EspSha256`]   |
+//! | HMAC-SHA256| generic HMAC over [`EspSha256`]                       |
 //!
-//! Call [`EspCrypto::init`] once at boot to hand the AES peripheral to the
-//! global driver.  After that, `EspCrypto` is a zero-size copyable token.
+//! Call [`EspCrypto::init`] once at boot to hand the AES and SHA peripherals
+//! to the global driver.  After that, `EspCrypto` is a zero-size copyable
+//! token.
 //!
 //! # `EspP256`
 //!
-//! A [`rs_thread_core::crypto::ecjpake::curve::P256`] implementation for
+//! A [`rs_thread_core::crypto::ecjpake::P256`] implementation for
 //! EC-JPAKE and ECDSA P-256.  Currently delegates to `SoftP256` (RustCrypto
 //! `p256`).  A future revision will use the ESP32-C6 RSA/MPI accelerator for
 //! P-256 field multiplication (2–3× speedup over software).
 
 use core::cell::RefCell;
 
+use crate::sha_shared::{BLOCK_LEN, ShaEngine, SharedSha256};
 use critical_section::Mutex;
-use esp_hal::aes::Aes;
+use esp_hal::{
+    aes::Aes,
+    sha::{self, Sha, ShaDigest},
+};
 use rs_thread_core::crypto::{
     backend::{AES_BLOCK_LEN, AES128_KEY_LEN, CryptoBackend},
     ecjpake::{P256, POINT_LEN, SCALAR_LEN, SoftP256},
-    generic::GenericCmac,
-    soft::{SoftAes128, SoftCrypto, SoftHmacSha256, SoftSha256},
+    generic::{GenericCmac, GenericHmac},
+    soft::{SoftAes128, SoftCrypto, SoftSha256},
 };
 use zeroize::Zeroize;
 
 // --- AES hardware peripheral storage ---
 
 static AES_HW: Mutex<RefCell<Option<Aes<'static>>>> = Mutex::new(RefCell::new(None));
+static SHA_HW: Mutex<RefCell<Option<Sha<'static>>>> = Mutex::new(RefCell::new(None));
 
 // --- EspAes128 ---
 
@@ -133,9 +138,146 @@ impl rs_thread_core::crypto::Aes128 for EspAes128 {
     }
 }
 
+// --- EspSha256 ---
+
+/// Saved state of one hash: the peripheral's digest context, or a software
+/// hasher when the SHA peripheral was not handed over when the hash started.
+// The hardware context (digest, message buffer) is the large variant and the
+// normal case; boxing is not available without a heap.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone)]
+pub enum EspShaContext {
+    /// Digest state saved from the SHA accelerator.
+    Hw(HwShaContext),
+    /// Software fallback.
+    Soft(SoftSha256),
+}
+
+/// Digest state of a hash saved from the SHA accelerator.
+///
+/// esp-hal's `Context<Sha256>` is not `Clone` (its derive wants the algorithm
+/// marker to be), and restoring needs `&mut`; so the clone goes through the
+/// peripheral: restore the original, save into a fresh context, in one
+/// critical section.
+pub struct HwShaContext(RefCell<sha::Context<sha::Sha256>>);
+
+impl core::fmt::Debug for HwShaContext {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("HwShaContext(<redacted>)")
+    }
+}
+
+impl core::fmt::Debug for EspShaContext {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("EspShaContext(<redacted>)")
+    }
+}
+
+impl Clone for HwShaContext {
+    fn clone(&self) -> Self {
+        critical_section::with(|cs| {
+            let mut sha = SHA_HW.borrow(cs).borrow_mut();
+            let Some(sha) = sha.as_mut() else {
+                panic!("EspSha256: SHA peripheral missing");
+            };
+            let mut src = self.0.borrow_mut();
+            let mut dst = sha::Context::new();
+            let mut digest = ShaDigest::restore(sha, &mut *src);
+            while digest.save(&mut dst).is_err() {}
+            Self(RefCell::new(dst))
+        })
+    }
+}
+
+/// The SHA accelerator behind a critical section.
+///
+/// Every call restores the context of its hash into the peripheral, processes
+/// at most [`crate::sha_shared::MAX_ABSORB_LEN`] bytes and saves the context
+/// again before the critical section ends (esp-hal's `ShaDigest::restore` /
+/// `save`, the supported way of interleaving hashes on the C6). The
+/// peripheral therefore holds no state between calls and any number of hashes
+/// (Thread task, rs-matter task) can be in flight.
+#[derive(Debug)]
+pub struct HwShaEngine;
+
+impl ShaEngine for HwShaEngine {
+    type Context = EspShaContext;
+
+    fn new_context() -> EspShaContext {
+        if critical_section::with(|cs| SHA_HW.borrow(cs).borrow().is_some()) {
+            EspShaContext::Hw(HwShaContext(RefCell::new(sha::Context::new())))
+        } else {
+            EspShaContext::Soft(SoftSha256::default())
+        }
+    }
+
+    fn absorb_blocks(ctx: &mut EspShaContext, blocks: &[u8]) {
+        match ctx {
+            EspShaContext::Soft(s) => rs_thread_core::crypto::Sha256::update(s, blocks),
+            EspShaContext::Hw(hw_ctx) => critical_section::with(|cs| {
+                let hw_ctx = hw_ctx.0.get_mut();
+                let mut sha = SHA_HW.borrow(cs).borrow_mut();
+                let Some(sha) = sha.as_mut() else {
+                    panic!("EspSha256: SHA peripheral missing");
+                };
+                let mut digest = ShaDigest::restore(sha, hw_ctx);
+                let mut rest = blocks;
+                while !rest.is_empty() {
+                    // `WouldBlock`: the block buffer is full while the
+                    // accelerator still works on the previous block.
+                    if let Ok(r) = digest.update(rest) {
+                        rest = r;
+                    }
+                }
+                // `save` refuses while the accelerator is busy.
+                while digest.save(hw_ctx).is_err() {}
+            }),
+        }
+    }
+
+    fn finish(ctx: &mut EspShaContext, tail: &[u8]) -> [u8; 32] {
+        match ctx {
+            EspShaContext::Soft(s) => {
+                rs_thread_core::crypto::Sha256::update(s, tail);
+                rs_thread_core::crypto::Sha256::finalize_reset(s)
+            }
+            EspShaContext::Hw(hw_ctx) => critical_section::with(|cs| {
+                debug_assert!(tail.len() < BLOCK_LEN);
+                let hw_ctx = hw_ctx.0.get_mut();
+                let mut sha = SHA_HW.borrow(cs).borrow_mut();
+                let Some(sha) = sha.as_mut() else {
+                    panic!("EspSha256: SHA peripheral missing");
+                };
+                let mut digest = ShaDigest::restore(sha, hw_ctx);
+                let mut rest = tail;
+                while !rest.is_empty() {
+                    if let Ok(r) = digest.update(rest) {
+                        rest = r;
+                    }
+                }
+                let mut out = [0u8; 32];
+                while digest.finish(&mut out).is_err() {}
+                out
+            }),
+        }
+    }
+}
+
+/// SHA-256 on the ESP32-C6 SHA accelerator.
+///
+/// Input is buffered into 64-byte blocks in the hasher; the accelerator is
+/// borrowed for short critical sections only and its digest state is saved in
+/// the hasher in between, so hashes of different tasks can interleave freely
+/// and `Clone` forks a hash. A hasher created before [`EspCrypto::init`] uses
+/// the software SHA-256 (same result). See [`SharedSha256`].
+pub type EspSha256 = SharedSha256<HwShaEngine>;
+
+/// HMAC-SHA256 (RFC 2104) over [`EspSha256`].
+pub type EspHmacSha256 = GenericHmac<EspSha256>;
+
 // --- EspCrypto ---
 
-/// ESP32-C6 [`CryptoBackend`]: hardware AES-128, software SHA-256 / HMAC.
+/// ESP32-C6 [`CryptoBackend`]: hardware AES-128 and SHA-256 (HMAC on top).
 ///
 /// Zero-size; call [`EspCrypto::init`] once before creating any AES handle
 /// (without it the handles fall back to software AES).
@@ -143,22 +285,22 @@ impl rs_thread_core::crypto::Aes128 for EspAes128 {
 pub struct EspCrypto;
 
 impl EspCrypto {
-    /// Store the AES peripheral in the global driver.
+    /// Store the AES and SHA peripherals in the global driver.
     ///
-    /// Call once at board init before constructing any `EspCrypto` instance.
-    pub fn init(aes: Aes<'static>) {
+    /// Call once at board init, before the `Instance` (or rs-matter) creates
+    /// any hasher or cipher; handles created earlier use software.
+    pub fn init(aes: Aes<'static>, sha: Sha<'static>) {
         critical_section::with(|cs| {
             *AES_HW.borrow(cs).borrow_mut() = Some(aes);
+            *SHA_HW.borrow(cs).borrow_mut() = Some(sha);
         });
     }
 }
 
 impl CryptoBackend for EspCrypto {
     type Aes128 = EspAes128;
-    // SHA-256 and HMAC-SHA256 stay on software; the ESP32-C6 SHA accelerator
-    // has no blocking synchronous API in esp-hal 0.23 without DMA.
-    type Sha256 = SoftSha256;
-    type HmacSha256 = SoftHmacSha256;
+    type Sha256 = EspSha256;
+    type HmacSha256 = EspHmacSha256;
     // CMAC is built from the hardware AES block cipher.
     type AesCmac = GenericCmac<EspAes128>;
 
@@ -166,12 +308,12 @@ impl CryptoBackend for EspCrypto {
         EspAes128::new(key)
     }
 
-    fn sha256(&self) -> SoftSha256 {
-        SoftCrypto.sha256()
+    fn sha256(&self) -> EspSha256 {
+        EspSha256::new()
     }
 
-    fn hmac_sha256(&self, key: &[u8]) -> SoftHmacSha256 {
-        SoftCrypto.hmac_sha256(key)
+    fn hmac_sha256(&self, key: &[u8]) -> EspHmacSha256 {
+        GenericHmac::new(EspSha256::new(), key)
     }
 
     fn aes_cmac(&self, key: &[u8; AES128_KEY_LEN]) -> GenericCmac<EspAes128> {

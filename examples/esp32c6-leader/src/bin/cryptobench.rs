@@ -2,9 +2,8 @@
 //! RTT (or the USB-Serial-JTAG serial port with the `log-serial` feature).
 //!
 //! Runs twice: on the software backend (`SoftCrypto` / `SoftP256`) and on
-//! `rs_thread_esp::EspCrypto` / `EspP256` (hardware AES; SHA-256, HMAC,
-//! P-256 and ECDSA still delegate to software), so the hardware AES gets
-//! its first measurement. The clock is `esp_hal::time::Instant` (1 us
+//! `rs_thread_esp::EspCrypto` / `EspP256` (hardware AES and SHA-256, HMAC on
+//! the hardware SHA; P-256 and ECDSA still delegate to software). The clock is `esp_hal::time::Instant` (1 us
 //! resolution), so the AES block case runs many iterations.
 //!
 //! Build with the `cryptobench` feature (it enables `conformance`, `bench`
@@ -28,6 +27,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 use esp_hal::aes::Aes;
 use esp_hal::clock::CpuClock;
+use esp_hal::sha::Sha;
 use rs_thread_core::crypto::CryptoBackend;
 use rs_thread_core::crypto::bench::{self, BenchClock, Iterations, Results};
 use rs_thread_core::crypto::conformance::{self, Report};
@@ -81,6 +81,55 @@ fn log_results(name: &str, r: &Results, ticks_per_sec: u64) {
     }
 }
 
+/// Interleaved and cloned hashes on the shared SHA accelerator: a hash that
+/// is half done must survive complete hashes (and HMACs) in between, as when
+/// the Thread task and the rs-matter task both hash. `true` if all agree with
+/// the software SHA-256.
+fn sha_interleave_check() -> bool {
+    use rs_thread_core::crypto::{HmacSha256, Sha256};
+
+    let mut data = [0u8; 700];
+    for (i, b) in data.iter_mut().enumerate() {
+        *b = (i * 7 + 3) as u8;
+    }
+    let soft = |d: &[u8]| {
+        let mut h = SoftCrypto.sha256();
+        h.update(d);
+        h.finalize_reset()
+    };
+    let mut ok = true;
+
+    let mut a = EspCrypto.sha256();
+    let mut b = EspCrypto.sha256();
+    a.update(&data[..150]);
+    b.update(&data[300..333]);
+    // A full third hash and an HMAC while a and b are mid-message.
+    let mut c = EspCrypto.sha256();
+    c.update(&data);
+    ok &= c.finalize_reset() == soft(&data);
+    let mut m = EspCrypto.hmac_sha256(&data[..20]);
+    m.update(&data[..200]);
+    let mut sm = SoftCrypto.hmac_sha256(&data[..20]);
+    sm.update(&data[..200]);
+    ok &= m.finalize_reset() == sm.finalize_reset();
+    // Fork a and continue both with different data.
+    let mut a2 = a.clone();
+    a.update(&data[150..400]);
+    a2.update(&data[150..170]);
+    b.update(&data[333..700]);
+    ok &= a.finalize_reset() == soft(&data[..400]);
+    ok &= a2.finalize_reset() == soft(&data[..170]);
+    let mut expect_b = [0u8; 400];
+    expect_b[..33].copy_from_slice(&data[300..333]);
+    expect_b[33..400].copy_from_slice(&data[333..700]);
+    ok &= b.finalize_reset() == soft(&expect_b);
+    info!(
+        "sha interleave/clone check: {}",
+        if ok { "OK" } else { "FAILED" }
+    );
+    ok
+}
+
 /// Conformance and benchmark of one backend; `true` if every check passed.
 fn run<C, P>(name: &str, c: &C, p: &P, iters: &Iterations) -> bool
 where
@@ -106,7 +155,7 @@ where
 #[esp_hal::main]
 fn main() -> ! {
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
-    EspCrypto::init(Aes::new(p.AES));
+    EspCrypto::init(Aes::new(p.AES), Sha::new(p.SHA));
     info!(
         "cryptobench: CPU clock {} MHz",
         esp_hal::clock::cpu_clock().as_mhz()
@@ -125,10 +174,10 @@ fn main() -> ! {
         cmac_1k: 500,
         ..soft
     };
-    let ok_hw = run("esp-hw-aes", &EspCrypto, &EspP256::default(), &hw);
+    let ok_hw = run("esp-hw", &EspCrypto, &EspP256::default(), &hw) & sha_interleave_check();
 
     info!(
-        "cryptobench done: soft {}, esp-hw-aes {}",
+        "cryptobench done: soft {}, esp-hw {}",
         if ok_soft { "OK" } else { "FAILED" },
         if ok_hw { "OK" } else { "FAILED" }
     );

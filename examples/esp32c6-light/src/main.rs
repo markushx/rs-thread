@@ -53,6 +53,7 @@ use esp_hal::{
     clock::CpuClock,
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     rng::Rng,
+    sha::Sha,
     timer::timg::TimerGroup,
     uart::Uart,
 };
@@ -247,7 +248,7 @@ async fn main(_spawner: Spawner) {
     // Hardware AES-128 for EspCrypto.  The Thread stack uses SoftCrypto for
     // now; EspCrypto is here for future wiring (Phase 17e) and rs-matter may
     // use it via its own crypto interface once that is exposed.
-    EspCrypto::init(Aes::new(p.AES));
+    EspCrypto::init(Aes::new(p.AES), Sha::new(p.SHA));
 
     // 802.15.4 radio.
     let ieee = p.IEEE802154;

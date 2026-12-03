@@ -67,13 +67,14 @@ pub mod crypto;
 mod flash;
 #[cfg(target_arch = "riscv32")]
 mod radio;
+pub mod sha_shared;
 
 #[cfg(target_arch = "riscv32")]
 pub use clock::{EmbassyAlarm, EmbassyClock};
 #[cfg(all(target_arch = "riscv32", feature = "ecdsa"))]
 pub use crypto::EspP256;
 #[cfg(all(target_arch = "riscv32", feature = "ecdsa"))]
-pub use crypto::{EspAes128, EspCrypto};
+pub use crypto::{EspAes128, EspCrypto, EspHmacSha256, EspSha256};
 #[cfg(target_arch = "riscv32")]
 pub use flash::{EspFlash, Flash};
 #[cfg(target_arch = "riscv32")]
