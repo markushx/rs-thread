@@ -9,18 +9,29 @@
 //! | `Hash`        | [`EspSha256`] (SHA accelerator, shared with Thread)     |
 //! | `Hmac`        | HMAC-SHA256 over [`EspSha256`]                          |
 //! | `Aead`        | AES-CCM (16-byte tag, 13-byte nonce) on [`EspAes128`](crate::EspAes128)   |
+//! | `PublicKey`   | [`EspMatterPublicKey`]: ECDSA verification, `u1·G` and `u2·Q` on the ECC block |
 //!
-//! Everything else (random numbers, SHA-1, HKDF, PBKDF2, P-256 key, point and
-//! scalar arithmetic, ECDSA) is the software backend. There is no heap use.
-//! The hash and HMAC use the same shared SHA driver as the Thread stack, so
-//! the Thread task and the rs-matter task can hash concurrently (see
-//! [`SharedSha256`](crate::sha_shared::SharedSha256)).
+//! Everything else (random numbers, SHA-1, HKDF, PBKDF2, ECDSA signing, ECDH,
+//! the PASE (SPAKE2+) point and scalar arithmetic) is the software backend.
+//! There is no heap use. The hash and HMAC use the same shared SHA driver as
+//! the Thread stack, so the Thread task and the rs-matter task can hash
+//! concurrently (see [`SharedSha256`](crate::sha_shared::SharedSha256)).
+//!
+//! # ECC accelerator: verification only
+//!
+//! The ESP32-C6 ECC block has no constant-time mode, so it only sees public
+//! operands: the scalars `u1 = e·s⁻¹`, `u2 = r·s⁻¹` and the public key of an
+//! ECDSA verification (certificate chains, CASE Sigma2 / Sigma3, attestation
+//! checks), see [`crate::ecdsa_verify`]. Signing with the DAC or an
+//! operational key, ECDH and the CASE / PASE ephemeral keys work with secret
+//! scalars and stay on rs-matter's constant-time RustCrypto arithmetic.
+//! [`EspMatterSecretKey`] only wraps the RustCrypto key so that its public key
+//! is an [`EspMatterPublicKey`] (rs-matter's `Crypto` ties the two types
+//! together).
 //!
 //! # Extension points
 //!
-//! `PublicKey` (ECDSA verification) is the software type today: replace
-//! `EspMatterCrypto::PublicKey` and `Crypto::pub_key` to verify on the ECC
-//! accelerator. `Kdf` and `PbKdf` call the software SHA-256 / HMAC inside the
+//! `Kdf` and `PbKdf` call the software SHA-256 / HMAC inside the
 //! `rustcrypto` backend; their types are opaque, so a hardware HKDF /
 //! PBKDF2 would be written as new `Kdf` / `PbKdf` types over [`EspMatterHmac`].
 //!
@@ -29,9 +40,11 @@
 
 use rs_matter::crypto::{
     AEAD_CANON_KEY_LEN, AEAD_NONCE_LEN, AEAD_TAG_LEN, Aead, CanonEcPointRef, CanonEcScalarRef,
-    CanonPkcPublicKeyRef, CanonPkcSecretKeyRef, CanonUint320Ref, Crypto, CryptoRng,
-    CryptoSensitive, CryptoSensitiveRef, Digest, HASH_LEN, HMAC_HASH_LEN,
-    backend::rustcrypto::RustCrypto,
+    CanonPkcPublicKey, CanonPkcPublicKeyRef, CanonPkcSecretKeyRef, CanonUint320Ref, Crypto,
+    CryptoRng, CryptoSensitive, CryptoSensitiveRef, Digest, HASH_LEN, HMAC_HASH_LEN,
+    PKC_CANON_PUBLIC_KEY_LEN, PKC_CANON_SECRET_KEY_LEN, PKC_SHARED_SECRET_LEN, PKC_SIGNATURE_LEN,
+    PublicKey, SecretKey, SigningSecretKey,
+    backend::rustcrypto::{ECPublicKey, ECSecretKey, RustCrypto},
 };
 use rs_matter::error::{Error, ErrorCode};
 use rs_matter::utils::sync::MaybeSend;
@@ -39,6 +52,7 @@ use rs_thread_core::crypto::{Sha256, backend::SHA256_LEN, ccm};
 use zeroize::Zeroize;
 
 use crate::crypto::{EspCrypto, EspSha256};
+use crate::ecdsa_verify::{RAW_POINT_LEN, VerifyError, verify_prehash};
 use rs_thread_core::crypto::CryptoBackend;
 
 const BLOCK_LEN: usize = 64;
@@ -186,8 +200,152 @@ impl Aead<AEAD_CANON_KEY_LEN, AEAD_NONCE_LEN> for EspMatterAead {
     }
 }
 
-/// rs-matter [`Crypto`] with hardware SHA-256, HMAC-SHA256 and AES-CCM; see
-/// the [module documentation](self).
+/// rs-matter's RustCrypto public key type.
+type RcPublicKey = ECPublicKey<PKC_CANON_PUBLIC_KEY_LEN, PKC_SIGNATURE_LEN, p256::NistP256>;
+/// rs-matter's RustCrypto secret key type.
+type RcSecretKey = ECSecretKey<
+    PKC_CANON_SECRET_KEY_LEN,
+    PKC_CANON_PUBLIC_KEY_LEN,
+    PKC_SIGNATURE_LEN,
+    PKC_SHARED_SECRET_LEN,
+    p256::NistP256,
+>;
+
+/// P-256 public key for rs-matter whose ECDSA verification runs its point
+/// multiplications on the ECC accelerator.
+///
+/// The key was validated by RustCrypto when it was created (SEC1 decoding,
+/// on the curve). `verify` hashes with [`EspSha256`] and verifies with
+/// [`verify_prehash`] on the accelerator (public operands only), with the
+/// same results as RustCrypto: `Ok(false)` for a signature that does not
+/// match, `Err(InvalidData)` for `r` or `s` outside `[1, n-1]`. ECDH with
+/// this key ([`EspMatterSecretKey`]) uses the wrapped RustCrypto key.
+pub struct EspMatterPublicKey {
+    inner: RcPublicKey,
+    /// `X || Y`, big-endian.
+    raw: [u8; RAW_POINT_LEN],
+}
+
+impl core::fmt::Debug for EspMatterPublicKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("EspMatterPublicKey")
+    }
+}
+
+impl EspMatterPublicKey {
+    fn from_inner(inner: RcPublicKey) -> Result<Self, Error> {
+        let mut canon = CanonPkcPublicKey::default();
+        PublicKey::write_canon(&inner, &mut canon)?;
+        // Canonical form: uncompressed SEC1, `0x04 || X || Y`.
+        let (prefix, xy) = canon.access().split_at(1);
+        if prefix != [0x04] {
+            Err(ErrorCode::InvalidData)?;
+        }
+        let mut raw = [0u8; RAW_POINT_LEN];
+        raw.copy_from_slice(xy);
+        Ok(Self { inner, raw })
+    }
+}
+
+impl PublicKey<'_, PKC_CANON_PUBLIC_KEY_LEN, PKC_SIGNATURE_LEN> for EspMatterPublicKey {
+    fn verify(
+        &self,
+        data: &[u8],
+        signature: CryptoSensitiveRef<'_, PKC_SIGNATURE_LEN>,
+    ) -> Result<bool, Error> {
+        let mut h = EspSha256::new();
+        Sha256::update(&mut h, data);
+        let digest = h.finalize_reset();
+        match verify_prehash(
+            &crate::ecc::EccPublicMul,
+            &self.raw,
+            &digest,
+            signature.access(),
+        ) {
+            Ok(()) => Ok(true),
+            Err(VerifyError::Mismatch) => Ok(false),
+            Err(VerifyError::Signature | VerifyError::PublicKey) => {
+                Err(ErrorCode::InvalidData.into())
+            }
+        }
+    }
+
+    fn write_canon(
+        &self,
+        key: &mut CryptoSensitive<PKC_CANON_PUBLIC_KEY_LEN>,
+    ) -> Result<(), Error> {
+        PublicKey::write_canon(&self.inner, key)
+    }
+}
+
+/// rs-matter's RustCrypto P-256 secret key (signing, ECDH and export all in
+/// software), with [`EspMatterPublicKey`] as its public key type.
+pub struct EspMatterSecretKey(RcSecretKey);
+
+impl core::fmt::Debug for EspMatterSecretKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("EspMatterSecretKey(<redacted>)")
+    }
+}
+
+impl<'a> SigningSecretKey<'a, PKC_CANON_PUBLIC_KEY_LEN, PKC_SIGNATURE_LEN> for EspMatterSecretKey {
+    type PublicKey<'s>
+        = EspMatterPublicKey
+    where
+        Self: 's;
+
+    fn pub_key(&self) -> Result<EspMatterPublicKey, Error> {
+        let inner = <RcSecretKey as SigningSecretKey<
+            'a,
+            PKC_CANON_PUBLIC_KEY_LEN,
+            PKC_SIGNATURE_LEN,
+        >>::pub_key(&self.0)?;
+        EspMatterPublicKey::from_inner(inner)
+    }
+
+    fn sign(
+        &self,
+        data: &[u8],
+        signature: &mut CryptoSensitive<PKC_SIGNATURE_LEN>,
+    ) -> Result<(), Error> {
+        <RcSecretKey as SigningSecretKey<'a, PKC_CANON_PUBLIC_KEY_LEN, PKC_SIGNATURE_LEN>>::sign(
+            &self.0, data, signature,
+        )
+    }
+}
+
+impl<'a>
+    SecretKey<
+        'a,
+        PKC_CANON_SECRET_KEY_LEN,
+        PKC_CANON_PUBLIC_KEY_LEN,
+        PKC_SIGNATURE_LEN,
+        PKC_SHARED_SECRET_LEN,
+    > for EspMatterSecretKey
+{
+    fn derive_shared_secret(
+        &self,
+        peer_pub_key: &EspMatterPublicKey,
+        shared_secret: &mut CryptoSensitive<PKC_SHARED_SECRET_LEN>,
+    ) -> Result<(), Error> {
+        SecretKey::<'a, _, _, _, _>::derive_shared_secret(
+            &self.0,
+            &peer_pub_key.inner,
+            shared_secret,
+        )
+    }
+
+    fn write_canon(
+        &self,
+        key: &mut CryptoSensitive<PKC_CANON_SECRET_KEY_LEN>,
+    ) -> Result<(), Error> {
+        SecretKey::<'a, _, _, _, _>::write_canon(&self.0, key)
+    }
+}
+
+/// rs-matter [`Crypto`] with hardware SHA-256, HMAC-SHA256, AES-CCM and the
+/// point multiplications of ECDSA verification on the ECC block; see the
+/// [module documentation](self).
 pub struct EspMatterCrypto<'s, T>(RustCrypto<'s, T>);
 
 impl<T> core::fmt::Debug for EspMatterCrypto<'_, T> {
@@ -244,15 +402,15 @@ where
     where
         Self: 'a;
     type PublicKey<'a>
-        = <RustCrypto<'a, T> as Crypto>::PublicKey<'a>
+        = EspMatterPublicKey
     where
         Self: 'a;
     type SecretKey<'a>
-        = <RustCrypto<'a, T> as Crypto>::SecretKey<'a>
+        = EspMatterSecretKey
     where
         Self: 'a;
     type SigningSecretKey<'a>
-        = <RustCrypto<'a, T> as Crypto>::SigningSecretKey<'a>
+        = EspMatterSecretKey
     where
         Self: 'a;
     type EcScalar<'a>
@@ -300,19 +458,21 @@ where
     }
 
     fn pub_key(&self, key: CanonPkcPublicKeyRef<'_>) -> Result<Self::PublicKey<'_>, Error> {
-        self.0.pub_key(key)
+        EspMatterPublicKey::from_inner(self.0.pub_key(key)?)
     }
 
     fn secret_key(&self, key: CanonPkcSecretKeyRef<'_>) -> Result<Self::SecretKey<'_>, Error> {
-        self.0.secret_key(key)
+        self.0.secret_key(key).map(EspMatterSecretKey)
     }
 
     fn generate_secret_key(&self) -> Result<Self::SecretKey<'_>, Error> {
-        self.0.generate_secret_key()
+        self.0.generate_secret_key().map(EspMatterSecretKey)
     }
 
     fn singleton_singing_secret_key(&self) -> Result<Self::SigningSecretKey<'_>, Error> {
-        self.0.singleton_singing_secret_key()
+        self.0
+            .singleton_singing_secret_key()
+            .map(EspMatterSecretKey)
     }
 
     fn ec_scalar(&self, scalar: CanonEcScalarRef<'_>) -> Result<Self::EcScalar<'_>, Error> {

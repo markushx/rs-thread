@@ -13,7 +13,9 @@
 //! (`rs_thread_matter::driver::ThreadRunner`).  With the default `hw-crypto`
 //! feature the Thread stack (`EspCrypto`) and rs-matter
 //! (`rs_thread_esp::matter::EspMatterCrypto`: SHA-256, HMAC and AES-CCM on the
-//! accelerators, RustCrypto for P-256) use the ESP32-C6 hardware; without it
+//! accelerators, the point multiplications of ECDSA verification on the ECC
+//! block, RustCrypto for everything with a secret key) use the ESP32-C6
+//! hardware; without it
 //! both use software (`SoftCrypto`, rs-matter's RustCrypto backend).
 //!
 //! Both rs-matter and Thread settings (fabrics, ACLs, dataset, network info) are
@@ -338,7 +340,8 @@ async fn main(_spawner: Spawner) {
         FlashKv::new(&KV_IMAGE),
         KV_BUF.init(Mutex::new(RefCell::new([0u8; 2048]))),
     ));
-    // rs-matter's crypto: hardware SHA-256 / HMAC / AES-CCM with `hw-crypto`.
+    // rs-matter's crypto: hardware SHA-256 / HMAC / AES-CCM and ECDSA
+    // verification (public operands only) with `hw-crypto`.
     #[cfg(feature = "hw-crypto")]
     let crypto = rs_thread_esp::matter::EspMatterCrypto::new(rng2, DAC_PRIVKEY);
     #[cfg(not(feature = "hw-crypto"))]
