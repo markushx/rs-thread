@@ -353,6 +353,19 @@ impl rs_thread_core::crypto::ecdsa::EcdsaP256 for EspCrypto {
     }
 }
 
+// --- InstanceCrypto for EspCrypto ---
+
+/// The Thread stack on the hardware backend: AES, SHA-256 and HMAC on the
+/// accelerators, P-256 on [`EspP256`] (software today).
+#[cfg(feature = "instance")]
+impl rs_thread_instance::InstanceCrypto for EspCrypto {
+    type Curve = EspP256;
+
+    fn curve(&self) -> EspP256 {
+        EspP256::default()
+    }
+}
+
 // --- EspP256 ---
 
 /// P-256 for EC-JPAKE and ECDSA on the ESP32-C6.

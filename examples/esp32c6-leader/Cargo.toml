@@ -12,9 +12,14 @@ publish = false
 # Board variants — same chip (ESP32-C6), slightly different pin-outs.
 # `devkitc1`: Espressif ESP32-C6-DevKitC-1 (WS2812 on GPIO8, USB-JTAG on GPIO18/19)
 # `nanoc6`:   M5Stack NanoC6               (WS2812 on GPIO7, same UART/JTAG)
-default = ["board-devkitc1"]
+default = ["board-devkitc1", "hw-crypto"]
 board-devkitc1 = []
 board-nanoc6   = []
+
+# Hardware crypto under the Thread stack: AES-128, SHA-256 and HMAC-SHA256 on
+# the ESP32-C6 accelerators (`rs_thread_esp::EspCrypto`; P-256 / ECDSA stay in
+# software). Without it the stack runs on `SoftCrypto`.
+hw-crypto = ["rs-thread-esp/instance"]
 
 # Node role overrides for the `node` binary.
 child-only = []  # stay as child, never try to become a router

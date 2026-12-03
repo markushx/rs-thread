@@ -49,14 +49,13 @@ use esp_println as _;
 esp_bootloader_esp_idf::esp_app_desc!();
 use embedded_storage_async::nor_flash::NorFlash as _;
 use esp_hal::{
-    aes::Aes,
     clock::CpuClock,
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     rng::Rng,
-    sha::Sha,
     timer::timg::TimerGroup,
     uart::Uart,
 };
+use esp32c6_leader::{CRYPTO, Crypto as ThreadCrypto};
 use rs_matter::crypto::{Crypto, default_crypto};
 use rs_matter::dm::clusters::app::level_control::LevelControlHooks;
 use rs_matter::dm::clusters::app::on_off::{self, OnOffHooks, test::TestOnOffDeviceLogic};
@@ -71,10 +70,9 @@ use rs_matter::utils::cell::RefCell;
 use rs_matter::utils::init::InitMaybeUninit;
 use rs_matter::utils::sync::blocking::Mutex;
 use rs_matter::{Matter, clusters, devices};
-use rs_thread_core::crypto::soft::SoftCrypto;
 use rs_thread_core::settings::SettingsKey;
 use rs_thread_embassy::{Resources, RsThread};
-use rs_thread_esp::{EmbassyAlarm, EmbassyClock, EspCrypto, EspFlash, EspRadio, EspRng};
+use rs_thread_esp::{EmbassyAlarm, EmbassyClock, EspFlash, EspRadio, EspRng};
 use rs_thread_flash::{FlashWriter, Settings, Shared};
 use rs_thread_instance::{ExtAddress, Instance};
 #[cfg(feature = "ble")]
@@ -109,7 +107,7 @@ const BUMP: usize = if cfg!(feature = "ble") {
     28 * 1024
 };
 
-type Res = Resources<NoopRawMutex, EmbassyClock, Settings<'static, 1536, 16>, SoftCrypto, EspRng>;
+type Res = Resources<NoopRawMutex, EmbassyClock, Settings<'static, 1536, 16>, ThreadCrypto, EspRng>;
 static RES: StaticCell<Res> = StaticCell::new();
 
 type LightStack = MatterStack<'static, BUMP, ThreadNetworks>;
@@ -245,10 +243,10 @@ async fn main(_spawner: Spawner) {
     let timg0 = TimerGroup::new(p.TIMG0);
     esp_rtos::start(timg0.timer0, p.FROM_CPU_INTR0);
 
-    // Hardware AES-128 for EspCrypto.  The Thread stack uses SoftCrypto for
-    // now; EspCrypto is here for future wiring (Phase 17e) and rs-matter may
-    // use it via its own crypto interface once that is exposed.
-    EspCrypto::init(Aes::new(p.AES), Sha::new(p.SHA));
+    // Hardware AES-128 / SHA-256 for the Thread stack (`hw-crypto`); must run
+    // before the `Instance` is created.
+    #[cfg(feature = "hw-crypto")]
+    rs_thread_esp::EspCrypto::init(esp_hal::aes::Aes::new(p.AES), esp_hal::sha::Sha::new(p.SHA));
 
     // 802.15.4 radio.
     let ieee = p.IEEE802154;
@@ -317,7 +315,7 @@ async fn main(_spawner: Spawner) {
     let config = rs_thread_instance::Config::end_device(ext, caps);
 
     let res: &'static Res = Resources::init(RES.uninit(), EmbassyClock, |slot| {
-        Instance::init(slot, config, THREAD_STORE.settings(), SoftCrypto, rng);
+        Instance::init(slot, config, THREAD_STORE.settings(), CRYPTO, rng);
     });
     let ot = RsThread::new(res);
     info!("stack peak after Thread init: some bytes");

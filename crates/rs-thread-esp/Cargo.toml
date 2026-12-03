@@ -48,9 +48,15 @@ defmt = [
 # Enable ECDSA P-256 and EC-JPAKE P-256 (EspP256 and EcdsaP256 for EspCrypto).
 ecdsa = ["rs-thread-core/ecdsa", "rs-thread-core/soft-crypto", "rs-thread-core/ecjpake"]
 
+# `impl InstanceCrypto for EspCrypto` (the crypto of `rs_thread_instance::Instance`
+# on the hardware backend). The impl lives here because the trait lives in
+# `rs-thread-instance`, which does not depend on this crate.
+instance = ["ecdsa", "dep:rs-thread-instance"]
+
 [dependencies]
 rs-thread-core = { workspace = true }
 rs-thread-platform = { workspace = true }
+rs-thread-instance = { workspace = true, optional = true }
 embassy-time = { version = "0.5", default-features = false }
 rand_core = { workspace = true }
 zeroize = { workspace = true }
