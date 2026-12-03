@@ -14,13 +14,16 @@ publish = false
 # next to the 802.15.4 driver on MPSL. An unprovisioned light (nothing stored,
 # no build-time dataset) advertises and waits for its Thread network over BLE.
 # `--no-default-features` builds the Thread-only light (as before).
-default = ["ble"]
+default = ["ble", "hw-crypto"]
 ble = [
     "nrf52840-leader/ble",
     "rs-thread-matter/ble-trouble",
     "dep:nrf-sdc",
     "dep:rand_core09",
 ]
+# AES-128 of the Thread stack on the ECB peripheral (shared with the 802.15.4
+# driver and the SoftDevice Controller through MPSL); software without it.
+hw-crypto = ["nrf52840-leader/hw-crypto"]
 # Test aid: factory reset on every start, as if Button 1 were held.
 test-factory-reset = ["nrf52840-leader/test-factory-reset"]
 # Minimal end device (not router eligible) instead of an FTD router.

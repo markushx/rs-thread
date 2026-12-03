@@ -21,9 +21,9 @@ use embassy_nrf::buffered_uarte::{self, BufferedUarte, BufferedUarteRx, Buffered
 use embassy_nrf::interrupt::{self, InterruptExt, Priority};
 use embassy_nrf::{bind_interrupts, peripherals, uarte};
 use nrf52840_leader::Board;
-use rs_thread_core::crypto::soft::SoftCrypto;
-use rs_thread_ncp::rcp::{Rcp, RcpInfo, Transport};
+use nrf52840_leader::CRYPTO;
 use panic_probe as _;
+use rs_thread_ncp::rcp::{Rcp, RcpInfo, Transport};
 use static_cell::StaticCell;
 
 defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
@@ -102,7 +102,7 @@ async fn main(spawner: Spawner) {
         eui64: eui64(),
         now_us,
     };
-    let Ok(mut rcp) = Rcp::new(radio, SoftCrypto, info).await else {
+    let Ok(mut rcp) = Rcp::new(radio, CRYPTO, info).await else {
         warn!("radio init failed");
         return;
     };

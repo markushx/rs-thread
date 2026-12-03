@@ -21,6 +21,16 @@ radio-embassy = []
 # sysgrok `nrf-802154` crate: hardware ACK, CSMA-CA, CSL, transmit security,
 # BLE coexistence. Needs `clang` and `cmake` to build, and Rust 1.93.
 radio-nrf802154 = ["dep:nrf-802154", "dep:nrf-mpsl", "dep:static_cell", "nrf-mpsl/critical-section-impl"]
+# `NrfCrypto` / `NrfAes128`: AES-128 on the ECB peripheral (through MPSL with
+# `radio-nrf802154`, direct registers with `radio-embassy`), the rest in
+# software; implements `rs_thread_instance::InstanceCrypto`.
+hw-aes = [
+    "dep:rs-thread-instance",
+    "dep:zeroize",
+    "dep:critical-section",
+    "rs-thread-core/soft-crypto",
+    "rs-thread-core/ecdsa",
+]
 defmt = [
     "dep:defmt",
     "rs-thread-platform/defmt",
@@ -38,6 +48,9 @@ defmt = { workspace = true, optional = true }
 # The hardware drivers only exist on ARM targets; on the host the crate is
 # empty so that the workspace still builds and tests.
 [target.'cfg(target_arch = "arm")'.dependencies]
+rs-thread-instance = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
+critical-section = { workspace = true, optional = true }
 embassy-nrf = { version = "0.11", features = ["nrf52840", "unstable-pac"] }
 embedded-storage = "0.3"
 embedded-storage-async = "0.4"

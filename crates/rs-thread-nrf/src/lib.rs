@@ -184,6 +184,8 @@ compile_error!("features `radio-embassy` and `radio-nrf802154` are mutually excl
 
 #[cfg(target_arch = "arm")]
 mod clock;
+#[cfg(all(target_arch = "arm", feature = "hw-aes"))]
+mod crypto;
 #[cfg(target_arch = "arm")]
 mod flash;
 #[cfg(all(target_arch = "arm", feature = "radio-embassy"))]
@@ -193,6 +195,9 @@ mod radio_nrf802154;
 
 #[cfg(target_arch = "arm")]
 pub use clock::{EmbassyAlarm, EmbassyClock};
+/// AES-128 on the ECB peripheral (feature `hw-aes`).
+#[cfg(all(target_arch = "arm", feature = "hw-aes"))]
+pub use crypto::{NrfAes128, NrfCrypto};
 #[cfg(target_arch = "arm")]
 pub use flash::{Flash, NvmcAsync, take_flash};
 /// The radio of the selected backend (feature `radio-embassy`).

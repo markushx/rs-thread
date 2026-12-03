@@ -29,14 +29,14 @@ use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_time::Timer;
 use nrf52840_leader::Board;
-use rs_thread_core::crypto::soft::SoftCrypto;
+use nrf52840_leader::{CRYPTO, Crypto};
+use panic_probe as _;
 use rs_thread_core::settings::NetworkInfo;
-use rs_thread_embassy::{RsThread, Resources};
+use rs_thread_embassy::{Resources, RsThread};
 use rs_thread_flash::{FlashWriter, Settings, Shared};
 use rs_thread_instance::{Dataset, Instance};
 use rs_thread_nrf::{EmbassyAlarm, EmbassyClock, NrfRng};
 use rs_thread_platform::Radio;
-use panic_probe as _;
 use static_cell::StaticCell;
 
 defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
@@ -45,7 +45,7 @@ defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
 type Store = Shared<1536, 16>;
 static STORE: Store = Store::new();
 type Res =
-    Resources<NoopRawMutex, EmbassyClock, Settings<'static, 1536, 16>, SoftCrypto, NrfRng<'static>>;
+    Resources<NoopRawMutex, EmbassyClock, Settings<'static, 1536, 16>, Crypto, NrfRng<'static>>;
 static RES: StaticCell<Res> = StaticCell::new();
 
 /// Address pinged periodically: the Leader ALOC (`<prefix>:0:ff:fe00:fc00`).
@@ -106,7 +106,7 @@ async fn main(spawner: Spawner) {
     config.mle.router.eligible = !cfg!(feature = "child-only");
     info!("router eligible: {}", config.mle.router.eligible);
     let res: &'static Res = Resources::init(RES.uninit(), EmbassyClock, |slot| {
-        Instance::init(slot, config, STORE.settings(), SoftCrypto, rng);
+        Instance::init(slot, config, STORE.settings(), CRYPTO, rng);
     });
     let ot = RsThread::new(res);
 

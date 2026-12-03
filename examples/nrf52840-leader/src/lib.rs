@@ -7,6 +7,18 @@ use embassy_executor::Spawner;
 use embassy_nrf::gpio::{Input, Level, Output, OutputDrive, Pull};
 use rs_thread_nrf::{NrfRadio, NrfRng};
 
+/// The crypto backend of the firmware: AES-128 on the ECB peripheral with
+/// feature `hw-crypto`, software otherwise.
+#[cfg(feature = "hw-crypto")]
+pub type Crypto = rs_thread_nrf::NrfCrypto;
+/// The crypto backend of the firmware: AES-128 on the ECB peripheral with
+/// feature `hw-crypto`, software otherwise.
+#[cfg(not(feature = "hw-crypto"))]
+pub type Crypto = rs_thread_core::crypto::soft::SoftCrypto;
+
+/// The [`Crypto`] backend (a zero-size token).
+pub const CRYPTO: Crypto = Crypto {};
+
 /// Peripherals and radio of the board, ready for the stack.
 pub struct Board {
     pub rng: NrfRng<'static>,
@@ -199,7 +211,8 @@ pub const DATASET_TLVS: [u8; 95] = [
     0xb1, 0xd0, // PSKc
     0x05, 0x10, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd,
     0xee, 0xff, // network key
-    0x07, 0x08, 0xfd, 0xd7, 0x34, 0x92, 0x7a, 0x6a, 0x01, 0x1c, // mesh-local prefix fdd7:3492:7a6a:011c::
+    0x07, 0x08, 0xfd, 0xd7, 0x34, 0x92, 0x7a, 0x6a, 0x01,
+    0x1c, // mesh-local prefix fdd7:3492:7a6a:011c::
     0x0c, 0x04, 0x02, 0xa0, 0xf7, 0xf8, // security policy
     0x0e, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, // active timestamp
     0x01, 0x02, 0x5b, 0x69, // PAN ID 0x5b69

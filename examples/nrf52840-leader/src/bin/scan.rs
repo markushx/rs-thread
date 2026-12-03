@@ -13,18 +13,18 @@ use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_time::Timer;
 use nrf52840_leader::Board;
-use rs_thread_core::crypto::soft::SoftCrypto;
+use nrf52840_leader::{CRYPTO, Crypto};
+use panic_probe as _;
 use rs_thread_core::time::{Duration, Instant};
-use rs_thread_embassy::{Event, RsThread, Resources};
+use rs_thread_embassy::{Event, Resources, RsThread};
 use rs_thread_instance::{ExtAddress, Instance};
 use rs_thread_nrf::{EmbassyAlarm, EmbassyClock, NrfRng};
 use rs_thread_platform::{Radio, RamSettings};
-use panic_probe as _;
 use static_cell::StaticCell;
 
 defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
 
-type Res = Resources<NoopRawMutex, EmbassyClock, RamSettings<4096>, SoftCrypto, NrfRng<'static>>;
+type Res = Resources<NoopRawMutex, EmbassyClock, RamSettings<4096>, Crypto, NrfRng<'static>>;
 static RES: StaticCell<Res> = StaticCell::new();
 
 fn ext_address() -> ExtAddress {
@@ -45,7 +45,7 @@ async fn main(spawner: Spawner) {
     let instance = Instance::new(
         rs_thread_instance::Config::router(ext_address(), caps),
         RamSettings::<4096>::new(),
-        SoftCrypto,
+        CRYPTO,
         rng,
     );
     let res: &'static Res = RES.init(Resources::new(instance, EmbassyClock));

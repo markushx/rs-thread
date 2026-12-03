@@ -3443,6 +3443,7 @@ dependencies = [
 name = "rs-thread-nrf"
 version = "0.1.0"
 dependencies = [
+ "critical-section",
  "defmt 1.2.0",
  "embassy-nrf",
  "embassy-time",
@@ -3452,8 +3453,10 @@ dependencies = [
  "nrf-mpsl",
  "rand_core 0.10.1",
  "rs-thread-core",
+ "rs-thread-instance",
  "rs-thread-platform",
  "static_cell",
+ "zeroize",
 ]
 
 [[package]]
