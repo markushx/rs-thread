@@ -3,8 +3,17 @@
 //!
 //! Runs twice: on the software backend (`SoftCrypto` / `SoftP256`) and on
 //! `rs_thread_esp::EspCrypto` / `EspP256` (hardware AES and SHA-256, HMAC on
-//! the hardware SHA; P-256 and ECDSA still delegate to software). The clock is `esp_hal::time::Instant` (1 us
-//! resolution), so the AES block case runs many iterations.
+//! the hardware SHA; ECDSA verification with its two point multiplications on
+//! the ECC block; signing, EC-JPAKE and the other P-256 arithmetic in
+//! software). The clock is `esp_hal::time::Instant` (1 us resolution), so the
+//! AES block case runs many iterations.
+//!
+//! After the hardware run: the shared-SHA interleave check, the ECC
+//! differential check (hardware vs. software multiplication, curve check and
+//! ECDSA verification of random and corrupted signatures), the ECDSA
+//! conformance section on the ECC path, and the `EspMatterCrypto` check
+//! (incl. ECDSA verification and ECDH through its key types). The log ends
+//! with the ECC counters; `faults` must be 0.
 //!
 //! Build with the `cryptobench` feature (it enables `conformance`, `bench`
 //! and the ECDSA / EC-JPAKE support of `rs-thread-esp`):
@@ -130,6 +139,177 @@ fn sha_interleave_check() -> bool {
     ok
 }
 
+/// P-256 group order `n` (big-endian).
+const N: [u8; 32] = [
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
+];
+
+/// `a - b` of 32-byte big-endian integers (`a >= b`).
+fn sub_be(a: &[u8; 32], b: &[u8; 32]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    let mut borrow = 0i16;
+    for i in (0..32).rev() {
+        let d = a[i] as i16 - b[i] as i16 - borrow;
+        borrow = (d < 0) as i16;
+        out[i] = d.rem_euclid(256) as u8;
+    }
+    out
+}
+
+fn random_bytes<const L: usize>(rng: &esp_hal::rng::Rng) -> [u8; L] {
+    let mut out = [0u8; L];
+    for c in out.chunks_mut(4) {
+        c.copy_from_slice(&rng.random().to_le_bytes()[..c.len()]);
+    }
+    out
+}
+
+/// Public key, digest, signature and the expected verification result.
+type VerifyCase<'a> = (&'a [u8; 64], &'a [u8; 32], [u8; 64], bool);
+
+/// Number of random keys of the ECC differential check.
+const ECC_KEYS: usize = 8;
+
+/// The ECC accelerator (public operands only) against software:
+///
+/// - `ecc::affine_mul_public` vs. the software multiplier for random
+///   scalars on `G` and on random public keys (must be computed in hardware
+///   and agree);
+/// - `ecc::point_on_curve` on valid and off-curve points;
+/// - `EspCrypto::verify_digest` (hardware path) vs. `SoftCrypto` on random
+///   keys / digests / signatures, the other valid `s` (`n - s`), corrupted
+///   digest / `r` / `s` / key, wrong key, `r = 0`, `s = n`, `s = n - 1`, and a
+///   digest of zero (`u1 = 0`);
+/// - the ECC counters: hardware used, no fault.
+///
+/// `true` if everything agrees.
+fn ecc_check() -> bool {
+    use rs_thread_core::crypto::ecdsa::SecretKey;
+    use rs_thread_esp::ecc;
+    use rs_thread_esp::ecdsa_verify::{PublicPointMul, SoftPublicMul};
+
+    let rng = esp_hal::rng::Rng::new();
+    let before = ecc::stats();
+    let mut ok = ecc::available();
+    let mut mul_ok = 0u32;
+    let mut verify_ok = 0u32;
+    let mut verify_total = 0u32;
+
+    // Generator (big-endian X || Y), from the software multiplier.
+    let mut one = [0u8; 32];
+    one[31] = 1;
+    let g = SoftCrypto.public_key(&SecretKey(one)).expect("generator");
+
+    for i in 0..ECC_KEYS {
+        let key = SecretKey(random_bytes(&rng));
+        let Ok(pk) = SoftCrypto.public_key(&key) else {
+            continue;
+        };
+
+        // Point multiplication, hardware vs. software.
+        for p in [&g, &pk] {
+            let mut k: [u8; 32] = random_bytes(&rng);
+            k[0] &= 0x7f; // below n
+            let hw = ecc::affine_mul_public(p, &k);
+            let sw = SoftPublicMul.mul_public(p, &k);
+            let agree = hw.is_some() && hw == sw;
+            mul_ok += agree as u32;
+            ok &= agree;
+        }
+        // Scalars at the ends of the range.
+        for k in [one, sub_be(&N, &one)] {
+            let agree = ecc::affine_mul_public(&pk, &k) == SoftPublicMul.mul_public(&pk, &k);
+            ok &= agree;
+        }
+        // Out of range: refused before the hardware.
+        ok &= ecc::affine_mul_public(&pk, &[0; 32]).is_none();
+        ok &= ecc::affine_mul_public(&pk, &N).is_none();
+
+        // Curve check.
+        let mut off = pk;
+        off[63] ^= 1;
+        ok &= ecc::point_on_curve(&pk) == Some(true);
+        ok &= ecc::point_on_curve(&off) == Some(false);
+
+        // Verification, hardware path vs. software, with the expected result.
+        let digest: [u8; 32] = random_bytes(&rng);
+        let sig = SoftCrypto.sign_digest(&key, &digest).expect("sign");
+        let with = |r: &[u8], s: &[u8]| {
+            let mut out = [0u8; 64];
+            out[..32].copy_from_slice(r);
+            out[32..].copy_from_slice(s);
+            out
+        };
+        let s: [u8; 32] = sig[32..].try_into().unwrap_or([0; 32]);
+        let mut bad_digest = digest;
+        bad_digest[i % 32] ^= 1;
+        let mut bad_r = sig;
+        bad_r[(i * 3) % 32] ^= 0x10;
+        let mut bad_s = sig;
+        bad_s[32 + (i * 5) % 32] ^= 0x01;
+        let other = SoftCrypto
+            .public_key(&SecretKey(random_bytes(&rng)))
+            .unwrap_or(g);
+        let zero_digest = [0u8; 32];
+        let zero_sig = SoftCrypto.sign_digest(&key, &zero_digest).expect("sign");
+        let cases: [VerifyCase<'_>; 11] = [
+            (&pk, &digest, sig, true),
+            (&pk, &digest, with(&sig[..32], &sub_be(&N, &s)), true),
+            (&pk, &zero_digest, zero_sig, true),
+            (&pk, &bad_digest, sig, false),
+            (&pk, &digest, bad_r, false),
+            (&pk, &digest, bad_s, false),
+            (&other, &digest, sig, false),
+            (&off, &digest, sig, false),
+            (&pk, &digest, with(&[0; 32], &s), false),
+            (&pk, &digest, with(&sig[..32], &N), false),
+            (&pk, &digest, with(&sig[..32], &sub_be(&N, &one)), false),
+        ];
+        for (key, d, sig, expect) in cases {
+            let hw = EspCrypto.verify_digest(key, d, &sig).is_ok();
+            let sw = SoftCrypto.verify_digest(key, d, &sig).is_ok();
+            verify_total += 1;
+            if hw == sw && hw == expect {
+                verify_ok += 1;
+            } else {
+                ok = false;
+            }
+        }
+    }
+
+    let after = ecc::stats();
+    // Two hardware multiplications per verification that gets that far,
+    // plus the direct ones: at least the direct ones must have used it.
+    let hw_used = after.hw_ops - before.hw_ops;
+    ok &= hw_used >= 2 * ECC_KEYS as u32;
+    ok &= after.faults == 0;
+    info!(
+        "ecc check: mul {}/{} agree, verify {}/{} agree, hw ops {}, soft fallbacks {}, faults {}: {}",
+        mul_ok,
+        2 * ECC_KEYS,
+        verify_ok,
+        verify_total,
+        hw_used,
+        after.soft_fallbacks - before.soft_fallbacks,
+        after.faults,
+        if ok { "OK" } else { "FAILED" }
+    );
+    ok
+}
+
+/// The conformance suite's ECDSA section on `EspCrypto` once more, checking
+/// that its verifications ran on the ECC accelerator.
+fn ecdsa_section_check() -> bool {
+    let before = rs_thread_esp::ecc::stats().hw_ops;
+    let mut r = Report::new();
+    conformance::section_ecdsa(&EspCrypto, &mut r);
+    log_report("ecdsa (ECC accelerator)", &r);
+    let used = rs_thread_esp::ecc::stats().hw_ops - before;
+    info!("ecdsa section: {} hardware ECC operations", used);
+    r.is_ok() && used > 0
+}
+
 /// `EspMatterCrypto` (rs-matter) against the software `RustCrypto` backend:
 /// SHA-256 (also a known answer), HMAC-SHA256 incl. `finish_current`,
 /// AES-CCM encrypt / decrypt with a tampered tag. `true` if all agree.
@@ -231,6 +411,60 @@ fn matter_check() -> bool {
         );
         ok &= bad.is_err();
     }
+
+    // ECDSA: a RustCrypto signature verified by `EspMatterPublicKey`
+    // (hardware path), corrupted signature / data rejected, `r = 0` an
+    // error as in RustCrypto; a key of the hardware backend signs (software)
+    // and its public key verifies on both; ECDH agrees.
+    {
+        use rs_matter::crypto::{
+            CanonPkcPublicKey, CanonPkcSharedSecret, CanonPkcSignature, PublicKey, SecretKey,
+            SigningSecretKey,
+        };
+        let before = rs_thread_esp::ecc::stats().hw_ops;
+        let data = &msg[..77];
+        let sk = sw.generate_secret_key().unwrap();
+        let mut sig = CanonPkcSignature::default();
+        sk.sign(data, &mut sig).unwrap();
+        let mut canon = CanonPkcPublicKey::default();
+        PublicKey::write_canon(&sk.pub_key().unwrap(), &mut canon).unwrap();
+        let hw_pk = hw.pub_key(canon.reference()).unwrap();
+        ok &= hw_pk.verify(data, sig.reference()).unwrap_or(false);
+        let mut bad = sig.clone();
+        bad.access_mut()[50] ^= 4;
+        ok &= matches!(hw_pk.verify(data, bad.reference()), Ok(false));
+        ok &= matches!(hw_pk.verify(&msg[..76], sig.reference()), Ok(false));
+        let mut zero_r = sig.clone();
+        zero_r.access_mut()[..32].fill(0);
+        let sw_pk = sw.pub_key(canon.reference()).unwrap();
+        ok &= hw_pk.verify(data, zero_r.reference()).is_err()
+            && sw_pk.verify(data, zero_r.reference()).is_err();
+        ok &= sw_pk.verify(data, sig.reference()).unwrap_or(false);
+        // Hardware backend key: sign in software, verify everywhere.
+        let hsk = hw.generate_secret_key().unwrap();
+        hsk.sign(data, &mut sig).unwrap();
+        PublicKey::write_canon(&hsk.pub_key().unwrap(), &mut canon).unwrap();
+        ok &= hw
+            .pub_key(canon.reference())
+            .and_then(|k| k.verify(data, sig.reference()))
+            .unwrap_or(false);
+        ok &= sw
+            .pub_key(canon.reference())
+            .and_then(|k| k.verify(data, sig.reference()))
+            .unwrap_or(false);
+        // ECDH between a hardware-backend key and a software one.
+        let mut s1 = CanonPkcSharedSecret::default();
+        let mut s2 = CanonPkcSharedSecret::default();
+        let mut sk_canon = CanonPkcPublicKey::default();
+        PublicKey::write_canon(&sk.pub_key().unwrap(), &mut sk_canon).unwrap();
+        hsk.derive_shared_secret(&hw.pub_key(sk_canon.reference()).unwrap(), &mut s1)
+            .unwrap();
+        sk.derive_shared_secret(&sw.pub_key(canon.reference()).unwrap(), &mut s2)
+            .unwrap();
+        ok &= s1.access() == s2.access();
+        // Two verifications above went through the hardware.
+        ok &= rs_thread_esp::ecc::stats().hw_ops > before;
+    }
     info!(
         "EspMatterCrypto check: {}",
         if ok { "OK" } else { "FAILED" }
@@ -288,7 +522,14 @@ fn main() -> ! {
     };
     let ok_hw = run("esp-hw", &EspCrypto, &EspP256::default(), &hw)
         & sha_interleave_check()
+        & ecc_check()
+        & ecdsa_section_check()
         & matter_check();
+    let stats = rs_thread_esp::ecc::stats();
+    info!(
+        "ecc totals: hw ops {}, soft fallbacks {}, faults {}",
+        stats.hw_ops, stats.soft_fallbacks, stats.faults
+    );
 
     info!(
         "cryptobench done: soft {}, esp-hw {}",
