@@ -79,6 +79,61 @@
 //! and `RNG` stay with the application: neither MPSL nor the driver uses the
 //! RNG peripheral.
 //!
+//! # ECB sharing and `hw-aes`
+//!
+//! Feature `hw-aes` adds `NrfCrypto` / `NrfAes128`: AES-128 on the ECB
+//! peripheral (a CCM\* of a 127-byte frame takes about 1.9 ms in software on
+//! the nRF52840), SHA-256, HMAC, ECDSA and P-256 stay in software.
+//! `NrfCrypto` implements `rs_thread_instance::InstanceCrypto`, which is why
+//! the feature pulls in `rs-thread-instance`. The ECB peripheral is one set of
+//! registers with several users, so the access path matters:
+//!
+//! - **Users.** With `radio-nrf802154`: Nordic's 802.15.4 driver (transmit
+//!   security, `nrf_802154_aes_ccm_acc_ecb.c`, started from the radio ISR by
+//!   the TX-started hook), and in `nrf52840-light` the SoftDevice Controller
+//!   (BLE; `sdc_soc.h`: "while the SoftDevice Controller is enabled, the
+//!   application should only use the provided APIs to access `NRF_ECB`;
+//!   not doing so will lead to undefined behavior"). The leader firmware has
+//!   MPSL and the driver, and the SoftDevice Controller only when built
+//!   with its `ble` feature (off by default).
+//! - **The driver already goes through MPSL.** `nrf-802154-sys` compiles the
+//!   driver with `-DCONFIG_MPSL`, and in that configuration
+//!   `ecb_block_encrypt` is `mpsl_ecb_block_encrypt`; its own register code
+//!   (with the `ERRORECB` restart loop and the sleep-while-waiting logic) is
+//!   in the `#else` branch and is not built. So the driver's ECB accesses and
+//!   `mpsl_ecb_block_encrypt_extended` enter the same MPSL function, which
+//!   Nordic provides as the shared access to ECB for the driver, the
+//!   SoftDevice Controller and applications (`mpsl_ecb.h`: returns only once
+//!   the ciphertext is generated, so it blocks for the few microseconds of one
+//!   block; the SoftDevice Controller changelog records a fix for a race of
+//!   its (former) `sdc_soc_ecb_block_encrypt` when called from an ISR, i.e.
+//!   ISR and thread-mode callers are an intended use). The header states no
+//!   interrupt-priority restriction; the implementation is part of the
+//!   closed-source `libmpsl.a` and was not read, so the claim "safe from
+//!   thread mode while the driver encrypts in the radio ISR" rests on this
+//!   documented role and on a hardware run (secured traffic plus crypto
+//!   load, with and without BLE).
+//! - **Chosen path, `radio-nrf802154`** (both firmwares): `NrfAes128` calls
+//!   `nrf_mpsl::raw::mpsl_ecb_block_encrypt_extended` directly (flags 0:
+//!   big-endian, cleartext copied to RAM first). `nrf-mpsl` also wraps it as
+//!   `MultiprotocolServiceLayer::ecb_block_encrypt`, but that needs the MPSL
+//!   handle, which a zero-size backend token does not have; `nrf_mpsl::raw`
+//!   (the already linked `nrf-mpsl-sys`) is re-exported, so there is no new
+//!   dependency. MPSL must be initialised first (`init_mpsl`); the function
+//!   has no error return, MPSL deals with `ERRORECB` itself, so encryption is
+//!   never skipped.
+//! - **Chosen path, `radio-embassy`:** no MPSL and no SoftDevice Controller
+//!   (`ble` needs `radio-nrf802154`), and `embassy-nrf` 0.11 has no ECB
+//!   driver and does not touch the peripheral, so `NrfAes128` drives the
+//!   registers through the PAC inside a critical section, restarts a block
+//!   after `ERRORECB` up to 8 times and panics after that.
+//! - **Not safe:** driving the ECB registers directly in a build that links
+//!   MPSL (a thread-mode block would race with the driver and the
+//!   SoftDevice Controller in the radio ISR), so `hw-aes` never does.
+//!
+//! The key is copied to the stack for every block and zeroized afterwards,
+//! `NrfAes128` zeroizes its copy on drop.
+//!
 //! # Licensing
 //!
 //! The project's goal is pure Rust; `radio-nrf802154` is the exception and
