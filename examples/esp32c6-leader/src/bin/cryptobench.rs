@@ -27,6 +27,7 @@ use esp_println as _;
 esp_bootloader_esp_idf::esp_app_desc!();
 
 use esp_hal::aes::Aes;
+use esp_hal::clock::CpuClock;
 use rs_thread_core::crypto::CryptoBackend;
 use rs_thread_core::crypto::bench::{self, BenchClock, Iterations, Results};
 use rs_thread_core::crypto::conformance::{self, Report};
@@ -104,8 +105,12 @@ where
 
 #[esp_hal::main]
 fn main() -> ! {
-    let p = esp_hal::init(esp_hal::Config::default());
+    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     EspCrypto::init(Aes::new(p.AES));
+    info!(
+        "cryptobench: CPU clock {} MHz",
+        esp_hal::clock::cpu_clock().as_mhz()
+    );
 
     // 160 MHz RISC-V core without a hardware multiplier-accelerated P-256:
     // the default counts keep the slow cases near a second each.

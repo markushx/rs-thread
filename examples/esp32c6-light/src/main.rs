@@ -50,6 +50,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 use embedded_storage_async::nor_flash::NorFlash as _;
 use esp_hal::{
     aes::Aes,
+    clock::CpuClock,
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     rng::Rng,
     timer::timg::TimerGroup,
@@ -75,9 +76,9 @@ use rs_thread_embassy::{Resources, RsThread};
 use rs_thread_esp::{EmbassyAlarm, EmbassyClock, EspCrypto, EspFlash, EspRadio, EspRng};
 use rs_thread_flash::{FlashWriter, Settings, Shared};
 use rs_thread_instance::{ExtAddress, Instance};
-use rs_thread_matter::driver::ThreadRunner;
 #[cfg(feature = "ble")]
 use rs_thread_matter::driver::ThreadCoexRunner;
+use rs_thread_matter::driver::ThreadRunner;
 use rs_thread_matter::flash_kv::FlashKv;
 use rs_thread_platform::{Radio, SettingsStore};
 use static_cell::StaticCell;
@@ -236,7 +237,7 @@ fn ext_address(rng: &mut impl rand_core::Rng) -> ExtAddress {
 #[esp_rtos::main]
 async fn main(_spawner: Spawner) {
     // --- ESP32-C6 peripheral init ---
-    let p = esp_hal::init(esp_hal::Config::default());
+    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     esp_alloc::heap_allocator!(size: HEAP_SIZE);
 
     // esp-rtos: scheduler tick on TIMG0, embassy-time driver on top of it.

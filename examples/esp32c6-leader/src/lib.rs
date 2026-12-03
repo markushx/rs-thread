@@ -8,6 +8,7 @@
 
 use embassy_executor::Spawner;
 use esp_hal::{
+    clock::CpuClock,
     gpio::{Input, InputConfig, Pull},
     rng::Rng,
     timer::timg::TimerGroup,
@@ -78,7 +79,7 @@ pub struct Board {
 ///
 /// Must be called once at the start of the `#[esp_rtos::main]` function.
 pub fn init(_spawner: &Spawner) -> Board {
-    let p = esp_hal::init(esp_hal::Config::default());
+    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     // esp-radio allocates its driver state on the heap.
     esp_alloc::heap_allocator!(size: 32 * 1024);
 
