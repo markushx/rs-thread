@@ -2,26 +2,37 @@
 //!
 //! # `EspCrypto`
 //!
-//! A [`rs_thread_core::crypto::CryptoBackend`] that uses the ESP32-C6 AES and
-//! SHA accelerators:
+//! A [`rs_thread_core::crypto::CryptoBackend`] that uses the ESP32-C6 AES,
+//! SHA and ECC accelerators:
 //!
-//! | Operation  | Backend  |
-//! |------------|----------|
-//! | AES-128    | HW (`esp-hal::aes::Aes`), software if not initialised |
-//! | AES-CMAC   | HW AES block + generic CMAC driver                    |
-//! | SHA-256    | HW (`esp-hal::sha::Sha`), shared, see [`EspSha256`]   |
-//! | HMAC-SHA256| generic HMAC over [`EspSha256`]                       |
+//! | Operation         | Backend  |
+//! |-------------------|----------|
+//! | AES-128           | HW (`esp-hal::aes::Aes`), software if not initialised |
+//! | AES-CMAC          | HW AES block + generic CMAC driver                    |
+//! | SHA-256           | HW (`esp-hal::sha::Sha`), shared, see [`EspSha256`]   |
+//! | HMAC-SHA256       | generic HMAC over [`EspSha256`]                       |
+//! | ECDSA verify      | `u1·G`, `u2·Q` on the ECC block, rest software (see [`crate::ecdsa_verify`]) |
+//! | ECDSA sign, keys  | software (secret scalars, see below)                  |
 //!
-//! Call [`EspCrypto::init`] once at boot to hand the AES and SHA peripherals
-//! to the global driver.  After that, `EspCrypto` is a zero-size copyable
-//! token.
+//! Call [`EspCrypto::init`] once at boot to hand the AES, SHA and ECC
+//! peripherals to the global driver.  After that, `EspCrypto` is a zero-size
+//! copyable token.
 //!
 //! # `EspP256`
 //!
 //! A [`rs_thread_core::crypto::ecjpake::P256`] implementation for
-//! EC-JPAKE and ECDSA P-256.  Currently delegates to `SoftP256` (RustCrypto
-//! `p256`).  A future revision will use the ESP32-C6 RSA/MPI accelerator for
-//! P-256 field multiplication (2–3× speedup over software).
+//! EC-JPAKE.  The group arithmetic is `SoftP256` (RustCrypto `p256`); only
+//! [`P256::decode`] of received points adds the ECC block's on-curve check.
+//!
+//! # Why secret scalars stay in software
+//!
+//! The ESP32-C6 ECC block has no constant-time mode (esp-hal:
+//! `ecc.supports_enhanced_security = false`), so a multiplication may leak its
+//! scalar through timing or power. It is used only with public operands: the
+//! scalars of an ECDSA verification and the curve check of received points
+//! ([`crate::ecc`]). Signing, public-key derivation, EC-JPAKE (whose
+//! multiplications all involve the password or ephemeral secrets) and
+//! rs-matter's PASE / CASE / ECDH keys stay on constant-time software.
 
 use core::cell::RefCell;
 
@@ -43,6 +54,8 @@ use zeroize::Zeroize;
 
 static AES_HW: Mutex<RefCell<Option<Aes<'static>>>> = Mutex::new(RefCell::new(None));
 static SHA_HW: Mutex<RefCell<Option<Sha<'static>>>> = Mutex::new(RefCell::new(None));
+
+use esp_hal::{Blocking, ecc::Ecc};
 
 // --- EspAes128 ---
 
@@ -277,23 +290,34 @@ pub type EspHmacSha256 = GenericHmac<EspSha256>;
 
 // --- EspCrypto ---
 
-/// ESP32-C6 [`CryptoBackend`]: hardware AES-128 and SHA-256 (HMAC on top).
+/// ESP32-C6 [`CryptoBackend`]: hardware AES-128 and SHA-256 (HMAC on top),
+/// ECDSA verification with the point multiplications on the ECC block.
 ///
 /// Zero-size; call [`EspCrypto::init`] once before creating any AES handle
-/// (without it the handles fall back to software AES).
+/// (without it the handles fall back to software AES, and ECDSA verification
+/// runs in software).
+///
+/// [`EcdsaP256`](rs_thread_core::crypto::ecdsa::EcdsaP256): only
+/// `verify_digest` uses the ECC block (its scalars are public, see
+/// [`crate::ecdsa_verify`]); `sign_digest` and `public_key` work with the
+/// secret key and stay on `SoftCrypto`, because the C6 ECC block is not
+/// constant time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EspCrypto;
 
 impl EspCrypto {
-    /// Store the AES and SHA peripherals in the global driver.
+    /// Store the AES, SHA and ECC peripherals in the global driver.
     ///
     /// Call once at board init, before the `Instance` (or rs-matter) creates
-    /// any hasher or cipher; handles created earlier use software.
-    pub fn init(aes: Aes<'static>, sha: Sha<'static>) {
+    /// any hasher or cipher; handles created earlier use software. The ECC
+    /// driver (`Ecc::new(p.ECC, Default::default())`) is used for public
+    /// operands only, see [`crate::ecc`].
+    pub fn init(aes: Aes<'static>, sha: Sha<'static>, ecc: Ecc<'static, Blocking>) {
         critical_section::with(|cs| {
             *AES_HW.borrow(cs).borrow_mut() = Some(aes);
             *SHA_HW.borrow(cs).borrow_mut() = Some(sha);
         });
+        crate::ecc::init(ecc);
     }
 }
 
@@ -343,20 +367,32 @@ impl rs_thread_core::crypto::ecdsa::EcdsaP256 for EspCrypto {
         SoftCrypto.sign_digest(key, digest)
     }
 
+    /// On the ECC block: `u1·G` and `u2·Q` (public scalars) as two hardware
+    /// multiplications, everything else in software; rejects exactly what
+    /// `SoftCrypto` rejects ([`crate::ecdsa_verify`]). Without the
+    /// accelerator (or while another task uses it) the products are computed
+    /// in software.
     fn verify_digest(
         &self,
         public_key: &[u8; PUBLIC_KEY_LEN],
         digest: &[u8; 32],
         signature: &[u8; SIGNATURE_LEN],
     ) -> rs_thread_core::error::Result<()> {
-        SoftCrypto.verify_digest(public_key, digest, signature)
+        crate::ecdsa_verify::verify_prehash(
+            &crate::ecc::EccPublicMul,
+            public_key,
+            digest,
+            signature,
+        )
+        .map_err(|_| rs_thread_core::Error::Security)
     }
 }
 
 // --- InstanceCrypto for EspCrypto ---
 
 /// The Thread stack on the hardware backend: AES, SHA-256 and HMAC on the
-/// accelerators, P-256 on [`EspP256`] (software today).
+/// accelerators, ECDSA verification partly on the ECC block, P-256 /
+/// EC-JPAKE on [`EspP256`] (software arithmetic).
 #[cfg(feature = "instance")]
 impl rs_thread_instance::InstanceCrypto for EspCrypto {
     type Curve = EspP256;
@@ -368,13 +404,19 @@ impl rs_thread_instance::InstanceCrypto for EspCrypto {
 
 // --- EspP256 ---
 
-/// P-256 for EC-JPAKE and ECDSA on the ESP32-C6.
+/// P-256 for EC-JPAKE on the ESP32-C6.
 ///
-/// Delegates all group arithmetic to [`SoftP256`] (RustCrypto `p256`).
-/// A future revision will use the ESP32-C6 RSA/MPI accelerator for P-256
-/// field multiplication via [`RsaModularMultiplication`].
+/// All group and scalar arithmetic is [`SoftP256`] (RustCrypto `p256`,
+/// constant time). `mul`, `mul_base` and `mul_add` are deliberately *not* on
+/// the ECC block: EC-JPAKE calls them with the password-derived scalar and
+/// its ephemeral secrets, and the C6 block has no constant-time mode. (The
+/// RSA / big-number accelerator could speed up the field arithmetic in
+/// constant time; not done.)
 ///
-/// [`RsaModularMultiplication`]: esp_hal::rsa::RsaModularMultiplication
+/// [`P256::decode`] (points received from the peer, public) runs the
+/// software validation, which decides, and then the ECC block's on-curve
+/// check as an extra layer: a point the software accepts and the block
+/// rejects is refused (and counted in [`crate::ecc::EccStats::faults`]).
 #[cfg(feature = "ecdsa")]
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct EspP256(SoftP256);
@@ -437,6 +479,15 @@ impl P256 for EspP256 {
         self.0.encode(p)
     }
     fn decode(&self, bytes: &[u8]) -> Option<Self::Point> {
-        self.0.decode(bytes)
+        // Software validation first: exact length and prefix, coordinates
+        // below p, on the curve. It is the authority.
+        let point = self.0.decode(bytes)?;
+        let raw: &[u8; crate::ecdsa_verify::RAW_POINT_LEN] = bytes.get(1..)?.try_into().ok()?;
+        // A public point: the block's curve check is a second opinion.
+        if crate::ecc::point_on_curve(raw) == Some(false) {
+            crate::ecc::count_fault();
+            return None;
+        }
+        Some(point)
     }
 }

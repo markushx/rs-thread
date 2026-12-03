@@ -246,10 +246,15 @@ async fn main(_spawner: Spawner) {
     let timg0 = TimerGroup::new(p.TIMG0);
     esp_rtos::start(timg0.timer0, p.FROM_CPU_INTR0);
 
-    // Hardware AES-128 / SHA-256 for the Thread stack (`hw-crypto`); must run
-    // before the `Instance` is created.
+    // Hardware AES-128 / SHA-256 for the Thread stack and rs-matter
+    // (`hw-crypto`); must run before the `Instance` is created. The ECC block
+    // only verifies ECDSA signatures (public operands).
     #[cfg(feature = "hw-crypto")]
-    rs_thread_esp::EspCrypto::init(esp_hal::aes::Aes::new(p.AES), esp_hal::sha::Sha::new(p.SHA));
+    rs_thread_esp::EspCrypto::init(
+        esp_hal::aes::Aes::new(p.AES),
+        esp_hal::sha::Sha::new(p.SHA),
+        esp_hal::ecc::Ecc::new(p.ECC, Default::default()),
+    );
 
     // 802.15.4 radio.
     let ieee = p.IEEE802154;

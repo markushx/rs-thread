@@ -99,8 +99,13 @@ pub fn init(_spawner: &Spawner) -> Board {
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     // Hardware AES and SHA for the Thread stack, before any hasher or cipher
     // (the `Instance`) is created; earlier handles would run in software.
+    // The ECC block only verifies ECDSA signatures (public operands).
     #[cfg(feature = "hw-crypto")]
-    rs_thread_esp::EspCrypto::init(esp_hal::aes::Aes::new(p.AES), esp_hal::sha::Sha::new(p.SHA));
+    rs_thread_esp::EspCrypto::init(
+        esp_hal::aes::Aes::new(p.AES),
+        esp_hal::sha::Sha::new(p.SHA),
+        esp_hal::ecc::Ecc::new(p.ECC, Default::default()),
+    );
     // esp-radio allocates its driver state on the heap.
     esp_alloc::heap_allocator!(size: 32 * 1024);
 

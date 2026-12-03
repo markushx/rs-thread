@@ -263,7 +263,11 @@ where
 #[esp_hal::main]
 fn main() -> ! {
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
-    EspCrypto::init(Aes::new(p.AES), Sha::new(p.SHA));
+    EspCrypto::init(
+        Aes::new(p.AES),
+        Sha::new(p.SHA),
+        esp_hal::ecc::Ecc::new(p.ECC, Default::default()),
+    );
     info!(
         "cryptobench: CPU clock {} MHz",
         esp_hal::clock::cpu_clock().as_mhz()

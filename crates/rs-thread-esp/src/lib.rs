@@ -63,6 +63,10 @@
 mod clock;
 #[cfg(all(target_arch = "riscv32", feature = "ecdsa"))]
 pub mod crypto;
+#[cfg(all(target_arch = "riscv32", feature = "ecdsa"))]
+pub mod ecc;
+#[cfg(feature = "ecdsa")]
+pub mod ecdsa_verify;
 #[cfg(target_arch = "riscv32")]
 mod flash;
 #[cfg(all(target_arch = "riscv32", feature = "matter"))]
