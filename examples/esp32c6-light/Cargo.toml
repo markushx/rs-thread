@@ -17,7 +17,7 @@ default = ["ble", "log-rtt", "hw-crypto"]
 # Hardware AES-128, SHA-256 and HMAC-SHA256 under the Thread stack (see
 # esp32c6-leader). `--no-default-features --features ble,log-rtt` builds the
 # software variant.
-hw-crypto = ["esp32c6-leader/hw-crypto", "rs-thread-esp/instance"]
+hw-crypto = ["esp32c6-leader/hw-crypto", "rs-thread-esp/instance", "rs-thread-esp/matter"]
 # BLE and 802.15.4 share the RF front end; the commissioner sends
 # ConnectNetwork over BLE and gets the answer over BLE after the Thread attach.
 # esp-radio's `coex` feature (Wi-Fi coexistence) cannot be combined with

@@ -130,6 +130,114 @@ fn sha_interleave_check() -> bool {
     ok
 }
 
+/// `EspMatterCrypto` (rs-matter) against the software `RustCrypto` backend:
+/// SHA-256 (also a known answer), HMAC-SHA256 incl. `finish_current`,
+/// AES-CCM encrypt / decrypt with a tampered tag. `true` if all agree.
+fn matter_check() -> bool {
+    use rs_matter::crypto::backend::rustcrypto::RustCrypto;
+    use rs_matter::crypto::{
+        Aead, CanonPkcSecretKeyRef, Crypto, CryptoSensitive, CryptoSensitiveRef, Digest,
+    };
+    use rs_thread_esp::matter::EspMatterCrypto;
+
+    // Dummy attestation key (never used here).
+    let dummy = [1u8; 32];
+    let hw = EspMatterCrypto::new(
+        rs_thread_esp::EspRng::new(esp_hal::rng::Rng::new()),
+        CanonPkcSecretKeyRef::new(&dummy),
+    );
+    let sw = RustCrypto::new(
+        rs_thread_esp::EspRng::new(esp_hal::rng::Rng::new()),
+        CanonPkcSecretKeyRef::new(&dummy),
+    );
+    let mut ok = true;
+
+    let msg: [u8; 150] = core::array::from_fn(|i| (i * 5 + 1) as u8);
+    // SHA-256
+    let mut a = CryptoSensitive::<32>::default();
+    let mut b = CryptoSensitive::<32>::default();
+    let mut h = hw.hash().unwrap();
+    h.update(&msg).unwrap();
+    h.finish(&mut a).unwrap();
+    let mut h = sw.hash().unwrap();
+    h.update(&msg).unwrap();
+    h.finish(&mut b).unwrap();
+    ok &= a.access() == b.access();
+    let mut h = hw.hash().unwrap();
+    h.update(b"abc").unwrap();
+    h.finish(&mut a).unwrap();
+    ok &= a.access()[..4] == [0xba, 0x78, 0x16, 0xbf];
+    // HMAC with a 32-byte key; finish_current then more data.
+    let key = [0x0bu8; 32];
+    let mut h = hw.hmac(CryptoSensitiveRef::<32>::new(&key)).unwrap();
+    let mut s = sw.hmac(CryptoSensitiveRef::<32>::new(&key)).unwrap();
+    h.update(&msg[..70]).unwrap();
+    s.update(&msg[..70]).unwrap();
+    h.finish_current(&mut a).unwrap();
+    s.finish_current(&mut b).unwrap();
+    ok &= a.access() == b.access();
+    h.update(&msg[70..]).unwrap();
+    s.update(&msg[70..]).unwrap();
+    h.finish(&mut a).unwrap();
+    s.finish(&mut b).unwrap();
+    ok &= a.access() == b.access();
+    // AES-CCM, several lengths.
+    let ckey = [0x42u8; 16];
+    let nonce = [0x24u8; 13];
+    for len in [0usize, 1, 15, 16, 17, 100] {
+        let mut x = [0u8; 128];
+        let mut y = [0u8; 128];
+        x[..len].copy_from_slice(&msg[..len]);
+        y[..len].copy_from_slice(&msg[..len]);
+        let aad = &msg[..11];
+        let ex = hw
+            .aead()
+            .unwrap()
+            .encrypt_in_place(
+                CryptoSensitiveRef::new(&ckey),
+                CryptoSensitiveRef::new(&nonce),
+                aad,
+                &mut x,
+                len,
+            )
+            .map(|r| r.len());
+        let ey = sw
+            .aead()
+            .unwrap()
+            .encrypt_in_place(
+                CryptoSensitiveRef::new(&ckey),
+                CryptoSensitiveRef::new(&nonce),
+                aad,
+                &mut y,
+                len,
+            )
+            .map(|r| r.len());
+        ok &= matches!((&ex, &ey), (Ok(a), Ok(b)) if a == b) && x == y;
+        let total = len + 16;
+        let dec = hw.aead().unwrap().decrypt_in_place(
+            CryptoSensitiveRef::new(&ckey),
+            CryptoSensitiveRef::new(&nonce),
+            aad,
+            &mut x[..total],
+        );
+        ok &= matches!(dec, Ok(p) if p == &msg[..len]);
+        // Tampered tag must fail.
+        y[total - 1] ^= 1;
+        let bad = hw.aead().unwrap().decrypt_in_place(
+            CryptoSensitiveRef::new(&ckey),
+            CryptoSensitiveRef::new(&nonce),
+            aad,
+            &mut y[..total],
+        );
+        ok &= bad.is_err();
+    }
+    info!(
+        "EspMatterCrypto check: {}",
+        if ok { "OK" } else { "FAILED" }
+    );
+    ok
+}
+
 /// Conformance and benchmark of one backend; `true` if every check passed.
 fn run<C, P>(name: &str, c: &C, p: &P, iters: &Iterations) -> bool
 where
@@ -174,7 +282,9 @@ fn main() -> ! {
         cmac_1k: 500,
         ..soft
     };
-    let ok_hw = run("esp-hw", &EspCrypto, &EspP256::default(), &hw) & sha_interleave_check();
+    let ok_hw = run("esp-hw", &EspCrypto, &EspP256::default(), &hw)
+        & sha_interleave_check()
+        & matter_check();
 
     info!(
         "cryptobench done: soft {}, esp-hw {}",

@@ -45,7 +45,7 @@ cli-all = [
 # (`rs-thread-core` features `conformance`, `bench`, `ecjpake`; `EspP256` and
 # the ECDSA support of `EspCrypto` from `rs-thread-esp/ecdsa`). The other
 # binaries do not include them.
-cryptobench = ["rs-thread-core/conformance", "rs-thread-core/bench", "rs-thread-esp/ecdsa"]
+cryptobench = ["rs-thread-core/conformance", "rs-thread-core/bench", "rs-thread-esp/ecdsa", "rs-thread-esp/matter", "dep:rs-matter"]
 # `cryptobench` binary: defmt over the USB-Serial-JTAG serial port instead of
 # RTT (view with `espflash --monitor --log-format defmt`).
 log-serial = ["esp-println/defmt-espflash"]
@@ -60,6 +60,8 @@ rs-thread-instance = { path = "../../crates/rs-thread-instance", default-feature
 rs-thread-embassy  = { path = "../../crates/rs-thread-embassy",  default-features = false, features = ["ftd", "defmt"] }
 rs-thread-flash    = { path = "../../crates/rs-thread-flash",    features = ["defmt"] }
 rs-thread-cli      = { path = "../../crates/rs-thread-cli",      default-features = false, features = ["ftd"], optional = true }
+# rs-matter's crypto traits: known-answer check of `EspMatterCrypto` in `cryptobench`.
+rs-matter          = { version = "0.5.1", default-features = false, features = ["rustcrypto"], optional = true }
 rs-thread-esp      = { path = "../../crates/rs-thread-esp",      features = ["esp32c6", "defmt"] }
 
 # ESP32-C6 HAL, scheduler and drivers (the set esp-rs/openthread uses).

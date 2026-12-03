@@ -65,6 +65,8 @@ mod clock;
 pub mod crypto;
 #[cfg(target_arch = "riscv32")]
 mod flash;
+#[cfg(all(target_arch = "riscv32", feature = "matter"))]
+pub mod matter;
 #[cfg(target_arch = "riscv32")]
 mod radio;
 pub mod sha_shared;

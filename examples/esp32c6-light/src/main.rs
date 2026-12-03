@@ -10,10 +10,11 @@
 //! firmware (channel 15, PAN ID 0x1234, name "rs-thread").
 //!
 //! The light runs rs-matter's on-off light model over Thread
-//! (`rs_thread_matter::driver::ThreadRunner`).  It uses the RustCrypto backend
-//! for Matter's CASE/PASE and device attestation; rs-thread's Thread stack uses
-//! the software crypto backend (`SoftCrypto`).  Hardware AES (`EspCrypto`) is
-//! initialised but not yet wired into the Thread stack.
+//! (`rs_thread_matter::driver::ThreadRunner`).  With the default `hw-crypto`
+//! feature the Thread stack (`EspCrypto`) and rs-matter
+//! (`rs_thread_esp::matter::EspMatterCrypto`: SHA-256, HMAC and AES-CCM on the
+//! accelerators, RustCrypto for P-256) use the ESP32-C6 hardware; without it
+//! both use software (`SoftCrypto`, rs-matter's RustCrypto backend).
 //!
 //! Both rs-matter and Thread settings (fabrics, ACLs, dataset, network info) are
 //! persisted in two flash regions at the top of the 4 MiB flash:
@@ -56,7 +57,9 @@ use esp_hal::{
     uart::Uart,
 };
 use esp32c6_leader::{CRYPTO, Crypto as ThreadCrypto};
-use rs_matter::crypto::{Crypto, default_crypto};
+use rs_matter::crypto::Crypto;
+#[cfg(not(feature = "hw-crypto"))]
+use rs_matter::crypto::default_crypto;
 use rs_matter::dm::clusters::app::level_control::LevelControlHooks;
 use rs_matter::dm::clusters::app::on_off::{self, OnOffHooks, test::TestOnOffDeviceLogic};
 use rs_matter::dm::clusters::desc::{self, ClusterHandler as _};
@@ -330,6 +333,10 @@ async fn main(_spawner: Spawner) {
         FlashKv::new(&KV_IMAGE),
         KV_BUF.init(Mutex::new(RefCell::new([0u8; 2048]))),
     ));
+    // rs-matter's crypto: hardware SHA-256 / HMAC / AES-CCM with `hw-crypto`.
+    #[cfg(feature = "hw-crypto")]
+    let crypto = rs_thread_esp::matter::EspMatterCrypto::new(rng2, DAC_PRIVKEY);
+    #[cfg(not(feature = "hw-crypto"))]
     let crypto = default_crypto(rng2, DAC_PRIVKEY);
     let mut rand = crypto.rand().unwrap();
     let logic: &'static LightLogic = LOGIC_CELL.init(LightLogic::new(led));

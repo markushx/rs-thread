@@ -53,10 +53,16 @@ ecdsa = ["rs-thread-core/ecdsa", "rs-thread-core/soft-crypto", "rs-thread-core/e
 # `rs-thread-instance`, which does not depend on this crate.
 instance = ["ecdsa", "dep:rs-thread-instance"]
 
+# `rs_thread_esp::matter::EspMatterCrypto`: rs-matter's `Crypto` with hardware
+# SHA-256, HMAC-SHA256 and AES-CCM (rs-matter's `rustcrypto` backend for the
+# rest).
+matter = ["ecdsa", "dep:rs-matter", "rs-matter/rustcrypto"]
+
 [dependencies]
 rs-thread-core = { workspace = true }
 rs-thread-platform = { workspace = true }
 rs-thread-instance = { workspace = true, optional = true }
+rs-matter = { workspace = true, optional = true }
 embassy-time = { version = "0.5", default-features = false }
 rand_core = { workspace = true }
 zeroize = { workspace = true }
