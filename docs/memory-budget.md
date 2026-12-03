@@ -370,3 +370,15 @@ Observations:
   use rs-matter's own RustCrypto P-256, which has the same cost per multiplication.
 - PASE / CASE durations of a BLE commissioning run are not measured yet (the
   border router's RCP was not attached for this run).
+- ESP32-C6 ECC accelerator (expected, not measured yet): it has no
+  constant-time mode, so only ECDSA **verification** uses it (`u1·G` and
+  `u2·Q`, public scalars, as two hardware multiplications; inversion, mod-n
+  arithmetic and the point addition in software), in `EspCrypto` (SRP server
+  SIG(0)) and in `EspMatterCrypto` (certificate chains, CASE Sigma2 / Sigma3).
+  The `ecdsa-verify` line of the `esp-hw` run should drop from the software
+  time (two multiplications' worth) to a few milliseconds plus the scalar
+  inversion. Signing, EC-JPAKE and PASE / CASE ephemeral keys keep the
+  software times above; received EC-JPAKE points get an extra hardware curve
+  check (a small cost). Flash: `cryptobench` +17.8 kB text (mostly the new
+  checks), the light +0.2 kB, the leader +0.1 kB; RAM +8 to +24 bytes (the
+  ECC driver slot and counters).

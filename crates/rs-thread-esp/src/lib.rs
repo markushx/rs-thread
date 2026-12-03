@@ -9,6 +9,21 @@
 //!   `CryptoRng` entropy source.
 //! - `EspFlash` / `Flash`: async `NorFlash` windows onto the flash shared
 //!   through `esp-storage`, for the `rs-thread-flash` settings log.
+//! - `EspCrypto` / `EspP256` (feature `ecdsa`), `matter::EspMatterCrypto`
+//!   (feature `matter`): crypto backends for the Thread stack and rs-matter on
+//!   the AES, SHA and ECC accelerators.
+//!
+//! # Hardware crypto
+//!
+//! AES-128 (and CCM* / CMAC / AES-CCM on top) and SHA-256 (and HMAC) run on
+//! the accelerators, shared between the Thread and rs-matter tasks. The ECC
+//! accelerator has no constant-time mode on the ESP32-C6, so it only gets
+//! public operands: the two point multiplications of an ECDSA
+//! **verification** (`ecdsa_verify`, `ecc`) and an extra on-curve check of
+//! received EC-JPAKE points. Everything with a secret scalar (ECDSA signing,
+//! key derivation, EC-JPAKE, ECDH, PASE / CASE ephemeral keys) stays on
+//! constant-time software (RustCrypto `p256`). `ecdsa_verify` is plain Rust
+//! with an injectable multiplier and is tested on the host.
 //!
 //! # Target
 //!
