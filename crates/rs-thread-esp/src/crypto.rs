@@ -31,8 +31,9 @@ use rs_thread_core::crypto::{
     backend::{AES_BLOCK_LEN, AES128_KEY_LEN, CryptoBackend},
     ecjpake::{P256, POINT_LEN, SCALAR_LEN, SoftP256},
     generic::GenericCmac,
-    soft::{SoftCrypto, SoftHmacSha256, SoftSha256},
+    soft::{SoftAes128, SoftCrypto, SoftHmacSha256, SoftSha256},
 };
+use zeroize::Zeroize;
 
 // --- AES hardware peripheral storage ---
 
@@ -40,11 +41,53 @@ static AES_HW: Mutex<RefCell<Option<Aes<'static>>>> = Mutex::new(RefCell::new(No
 
 // --- EspAes128 ---
 
-/// AES-128 key holder backed by the ESP32-C6 AES hardware.
+/// AES-128 block cipher handle of [`EspCrypto`].
 ///
-/// Created by `EspCrypto::aes128`; holds the 16-byte expanded key.
-#[derive(Clone, Copy)]
-pub struct EspAes128([u8; AES128_KEY_LEN]);
+/// With the AES peripheral handed over ([`EspCrypto::init`] ran before the
+/// handle was created) every block runs on the hardware; otherwise the handle
+/// is a software AES-128 (the `aes` crate, as `SoftCrypto`). It never returns
+/// the block unchanged: a handle is either backed by working hardware or by
+/// the software cipher, so forgetting `EspCrypto::init` costs speed, not
+/// confidentiality.
+///
+/// # Why the key is written for every block
+///
+/// esp-hal 1.2 offers `Aes::encrypt(block, key)` (key registers written, and
+/// wiped again on chips with `clear_crypto_secrets`, around every call) and
+/// the DMA / work-queue modes (a DMA channel and descriptors per call: the
+/// right tool for kilobytes, slower than the software cipher for the one to
+/// eight blocks of an 802.15.4 frame or a CMAC step). The register block that
+/// would allow keeping a key loaded is not public, so the peripheral is driven
+/// through `Aes::encrypt` and only the critical section is kept as short as
+/// possible: exactly one block per section, so radio and timer interrupts are
+/// delayed by at most one AES operation.
+pub struct EspAes128(Inner);
+
+// The software variant is the large one (key schedule); the hardware variant
+// is the normal case and boxing is not available without a heap.
+#[allow(clippy::large_enum_variant)]
+enum Inner {
+    Hw([u8; AES128_KEY_LEN]),
+    Soft(SoftAes128),
+}
+
+impl Clone for EspAes128 {
+    fn clone(&self) -> Self {
+        match &self.0 {
+            Inner::Hw(k) => Self(Inner::Hw(*k)),
+            Inner::Soft(s) => Self(Inner::Soft(s.clone())),
+        }
+    }
+}
+
+impl Drop for EspAes128 {
+    fn drop(&mut self) {
+        // The software cipher zeroizes its own key schedule.
+        if let Inner::Hw(k) = &mut self.0 {
+            k.zeroize();
+        }
+    }
+}
 
 impl core::fmt::Debug for EspAes128 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -52,13 +95,41 @@ impl core::fmt::Debug for EspAes128 {
     }
 }
 
+impl EspAes128 {
+    fn new(key: &[u8; AES128_KEY_LEN]) -> Self {
+        if aes_ready() {
+            Self(Inner::Hw(*key))
+        } else {
+            Self(Inner::Soft(SoftCrypto.aes128(key)))
+        }
+    }
+
+    /// `true` if blocks run on the AES peripheral.
+    pub fn is_hardware(&self) -> bool {
+        matches!(self.0, Inner::Hw(_))
+    }
+}
+
+/// `true` once [`EspCrypto::init`] handed over the AES peripheral.
+fn aes_ready() -> bool {
+    critical_section::with(|cs| AES_HW.borrow(cs).borrow().is_some())
+}
+
 impl rs_thread_core::crypto::Aes128 for EspAes128 {
     fn encrypt_block(&self, block: &mut [u8; AES_BLOCK_LEN]) {
-        critical_section::with(|cs| {
-            if let Some(hw) = AES_HW.borrow(cs).borrow_mut().as_mut() {
-                hw.encrypt(block, self.0);
-            }
-        });
+        match &self.0 {
+            Inner::Soft(s) => s.encrypt_block(block),
+            Inner::Hw(key) => critical_section::with(|cs| {
+                // The peripheral is never taken out again once stored, so a
+                // `Hw` handle always finds it; a miss would be a bug and must
+                // not turn into an unencrypted block.
+                let mut hw = AES_HW.borrow(cs).borrow_mut();
+                let Some(hw) = hw.as_mut() else {
+                    panic!("EspAes128: AES peripheral missing");
+                };
+                hw.encrypt(block, *key);
+            }),
+        }
     }
 }
 
@@ -66,8 +137,8 @@ impl rs_thread_core::crypto::Aes128 for EspAes128 {
 
 /// ESP32-C6 [`CryptoBackend`]: hardware AES-128, software SHA-256 / HMAC.
 ///
-/// Zero-size; call [`EspCrypto::init`] once before using any `EspCrypto` or
-/// `EspAes128` instance.
+/// Zero-size; call [`EspCrypto::init`] once before creating any AES handle
+/// (without it the handles fall back to software AES).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EspCrypto;
 
@@ -92,7 +163,7 @@ impl CryptoBackend for EspCrypto {
     type AesCmac = GenericCmac<EspAes128>;
 
     fn aes128(&self, key: &[u8; AES128_KEY_LEN]) -> EspAes128 {
-        EspAes128(*key)
+        EspAes128::new(key)
     }
 
     fn sha256(&self) -> SoftSha256 {

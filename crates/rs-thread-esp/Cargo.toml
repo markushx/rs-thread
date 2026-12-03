@@ -53,6 +53,7 @@ rs-thread-core = { workspace = true }
 rs-thread-platform = { workspace = true }
 embassy-time = { version = "0.5", default-features = false }
 rand_core = { workspace = true }
+zeroize = { workspace = true }
 defmt = { workspace = true, optional = true }
 
 # Hardware drivers are only available on RISC-V targets (ESP32-C6/H2).
