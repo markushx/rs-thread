@@ -300,8 +300,8 @@ impl<C: P256> EcJpake<C> {
 
     /// Set our round-one keys without writing (tests only: mbedTLS
     /// `ecjpake_test_load`).
-    #[cfg(test)]
-    fn load_keys(&mut self, xm1: &[u8; SCALAR_LEN], xm2: &[u8; SCALAR_LEN]) {
+    #[cfg(any(test, feature = "conformance"))]
+    pub(crate) fn load_keys(&mut self, xm1: &[u8; SCALAR_LEN], xm2: &[u8; SCALAR_LEN]) {
         self.xm1 = self.curve.scalar_from_be(xm1).unwrap();
         self.xm2 = self.curve.scalar_from_be(xm2).unwrap();
         self.xm1_pub = Some(self.curve.mul_base(&self.xm1));

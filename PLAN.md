@@ -45,13 +45,12 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` not planned
 - [x] Error type, result conventions, zero-copy byte reader/writer (`bytes`-like, no alloc)
 - [x] Timer service (sans-IO, caller passes `now`): µs `Instant`/`Duration`, fixed-capacity `TimerQueue`, Trickle timer (RFC 6206 + OT plain mode)
   - [x] Platform clock/alarm trait: `rs_thread_platform::time::{Clock, Alarm}`, embassy-time implementations in `rs-thread-embassy` / `rs-thread-nrf`
-  - [ ] `Trickle::set_interval_max` (OT `SetIntervalMax`) when MPL/advertisements need it
+  - [x] `Trickle::set_imax` (OT `TrickleTimer::SetIntervalMax`): raises values below `Imin`, restarts a running interval longer than the new `Imax`
 - [x] Message buffer pool (fixed slots, headroom for prepends, intrusive priority queue, no `unsafe`) like OT `MessagePool`
 - [x] Settings: OT-compatible `SettingsKey`s, `NetworkInfo`/`ParentInfo` codecs (OT byte layout); `rs_thread_platform::SettingsStore` + `RamSettings`
-  - [ ] `ChildInfo` and dataset codecs (with MLE / MeshCoP)
+  - [x] `ChildInfo` codec (OT `Settings::ChildInfo` layout); datasets are stored as raw TLVs like OT and parsed with `rs_thread_meshcop::dataset::Dataset::from_tlvs`
 - [x] Crypto trait: AES-128-CCM*, AES-CMAC/HMAC-SHA256, KDF (Thread key derivation §7), PBKDF2-CMAC for PSKc, EC-JPAKE + DTLS 1.2 deps; software impls (RustCrypto) + HW-accelerated backends (nrf CryptoCell/ESP AES)
   - [x] `rs_thread_core::crypto`: `CryptoBackend` trait, CCM* (M=0/4/8/16), MAC/MLE nonces, MAC/MLE/TREL keys, HKDF, TLS 1.2 PRF, KEK, PBKDF2-AES-CMAC-PRF-128/PSKc, `soft-crypto` backend; spec + OT unit-test vectors
-  - [ ] HW backends (Phase 12)
   - [x] EC-JPAKE + DTLS 1.2 (Phase 5b, see ADR 0001)
   - [x] Cross-check TREL key, KEK and MLE-message vectors (self-generated) against `openthread-sys`: `crates/rs-thread-difftest/tests/crypto.rs` compares the TREL key (OT's HKDF), the KEK (SHA-256 of the DTLS key block; TLS 1.2 PRF against P_SHA256 composed of OT's HMAC), the Thread MLE / MAC keys (OT `KeyManager`), the MLE nonce and CCM* (OT `AesCcm`); the assembly of the MLE aux header and AAD is not compared with OT's `Mle` class (`docs/differential-tests.md`)
   - [x] Secret key types are not `Copy`, zeroize on drop, constant-time `==`
@@ -69,7 +68,6 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` not planned
 - [x] CSL receiver (SSED) and transmitter (parent) + enhanced ACK with CSL IE (Thread 1.2+): sample windows (`ReceiveAt` / software sampling), phase math, CSL IE update + re-secure per attempt, per-child sync from CSL IEs, timed indirect tx with guard times
   - [x] CSL IE in MAC-built data polls (2015 poll frame with the CSL IE, no retransmission, 15 failures tolerated, retx period bounded by the CSL period, keep-alive timer reset by acknowledged CSL frames; the MLE bounds the poll period by the CSL timeout)
   - [x] CSL synchronized timeout, CSL Channel / Accuracy TLVs, child CSL parameters from MLE (`rs_thread_mle::csl`, `Child::csl_*`, Phase 9c)
-  - [ ] CSL broadcast / wake-up frame (TL2 wake-up coordinator and end device, Thread 1.4): the wake-up frame builder / parser, Rendezvous Time / Connection IEs and the Wake-up Channel TLV exist; the wake-up transmit sequence (OT `WakeupTxScheduler`), the wake-up listen window and the rendezvous with the Parent Request still need to be built (Phase 9)
   - [x] Hardware-ACK radios: CSL IE in hardware enh-ACKs needs the schedule only (`set_csl` done; verified on the nRF52840 against OpenThread)
   - [ ] Hardware-ACK radios: link-metrics IE needs a trait method (`configure_enh_ack_probing`)
 - [x] Enh-ACK based Link Metrics probing, MAC part: per-initiator metric config, Thread vendor IE in enh-ACKs, initiator-side decode (`Event::EnhAckLinkMetrics`)
@@ -77,17 +75,16 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` not planned
 - [x] Unit tests against OT frame vectors (`tests/unit/test_mac_frame.cpp` vectors)
 - [x] Wire `KeyManager` into the MAC/driver (push `mac_keys()`/frame counter to radios with HW tx security, feed back used counters), end-to-end secured data frame + enh-ACK + key sequence switch tests
 - [x] Const-generic capacities for MAC queues (`Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ>`, defaults 4/8/8/4/32/8)
-  - [ ] Capacities of the enh-ACK probing tables (fixed 8)
+  - [ ] Capacities of the enh-ACK probing tables (fixed 8, `ENH_ACK_PROBING_LEN`): OT sizes the subject table (platform `utils/link_metrics.cpp` pool) with `OPENTHREAD_CONFIG_MLE_LINK_METRICS_MAX_SERIES_SUPPORTED`, default `MLE_MAX_CHILDREN` (10), and keeps initiator state per neighbor; make both tables const generics of `Mac` like `CSL_CHILD_LEN` and size them from the `Instance` child table (`config::CHILDREN`)
 - [x] Verify CSL timing against OpenThread on a simulated radio medium: `rs_thread_sim::vt` has a virtual radio clock; the MAC samples the CSL windows and builds the enhanced ACKs with the CSL IE as OpenThread's simulation radio does; mixed tests `crates/rs-thread-sim/tests/csl.rs` (rs-thread SSED under an OpenThread parent, OpenThread SSED under an rs-thread parent, both ends rs-thread: attach, CSL synchronized, pings both ways inside one CSL period without data polls, fragmented pings, CSL channel change, CSL off) and the cert cases `v1_2_LowPower_5_3_01_SSEDAttachment` (all runs pass) and `v1_2_test_csl_transmission` (see `docs/test-status.md`)
-  - [ ] The simulated radio has no timed receive / transmit (`RECEIVE_TIMING`, `TRANSMIT_TIMING`): that path of the MAC (`ReceiveAt`, `SetCsl`, radio-timed tx) is covered by unit tests only
 
 ## Phase 3 – 6LoWPAN adaptation (§3.3–3.5, RFC 4944/6282)
 
 - [x] IPHC / NHC (UDP) compression & decompression with context IDs (`rs_thread_lowpan::iphc`: stateless/stateful unicast and multicast, TF/NH/HLIM, NHC UDP/Hop-by-Hop/IP-in-IP, `ContextProvider` trait + `ContextTable`, ECN helpers)
   - [x] Network Data implementing `ContextProvider` (Phase 7b, `rs_thread_mesh::netdata::consumers::NetDataContexts`; context 0 = mesh-local prefix is built in, `ContextTable::set_mesh_local` stays for other users)
-  - [ ] Compression of Destination Options / Routing / Fragment extension headers (OT only compresses Hop-by-Hop; others are sent inline)
+  - [-] Compression of Destination Options / Routing / Fragment extension headers: not planned, same as OT (OT only compresses Hop-by-Hop; others are sent inline)
 - [x] Mesh header, fragmentation header, reassembly with timeouts (`mesh`, `frag`, `reassembly`: `MeshHeader`, `FragmentHeader`, sans-IO `Fragmenter`, fixed-capacity `Reassembler`, 2 s timeout like OT)
-  - [ ] Out-of-order reassembly (OT drops out-of-order fragments; so do we)
+  - [-] Out-of-order reassembly: not planned, same as OT (OT drops out-of-order fragments; so do we)
   - [x] Sleepy-device reassembly rules (clear list on new secure first fragment / mismatch): `Reassembler::set_sleepy`, set by the forwarder from the device mode on every fragment; a sleepy device keeps one datagram, a secure first fragment or an unmatched secure next fragment drops the rest like OT `HandleFragment`
   - [x] Reassembling and queueing the Tx side (`Fragmenter` frames -> MAC) is done by the mesh forwarder and the `Instance` (frames wait in a bounded queue for room in the MAC transmit queue)
   - [ ] MLE messages that need fragmentation must be link-secured (`MeshForwarder` retry with security) and delay-aware queue management (Phase 6)
@@ -123,12 +120,11 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` not planned
 - [x] CoAP (RFC 7252) no_std: message codec (`rs_thread_coap::message`), sans-IO endpoint (`endpoint`): confirmable retransmission, separate responses, RST/empty ACK, multicast NON, resource table, duplicate detection + response cache; differential tests against `coap-lite`
   - [ ] Block-wise transfer (RFC 7959) and Observe: off in OT's default config; only the `BlockOption` codec exists
 - [x] TMF agent on UDP 61631 (`rs_thread_coap::tmf`): URI list, DSCP/priority mapping, `IsTmfMessage` filtering, handler dispatcher, `UdpSockets` receiver registration
-  - [ ] Registering more TMF resources than the agent's capacity must return an error (today `register_uris` / `set_tmf_extension` in `rs-thread-instance` ignore the failure, and the extra URIs are silently not served; found when the Network Diagnostics URIs pushed the agent past 16 resources)
+  - [ ] Registering more TMF resources than the agent's capacity must return an error (today `register_uris` / `set_tmf_extension` in `rs-thread-instance` ignore the failure, and the extra URIs are silently not served; found when the Network Diagnostics URIs pushed the agent past 16 resources). OT has no such limit: `Tmf::Agent::HandleResource` dispatches the built-in URIs with a `switch` on `UriFromPath` (no table), and extra resources (`Coap::AddResource`) go into an intrusive `LinkedList<Resource>` owned by the caller. Equivalent here: match the built-in `Uri`s in code, keep the table only for `set_tmf_extension` URIs and make that return `Result`
   - [x] `/a/aq`, `/a/an`, `/a/ae` wired to `resolver::ResolverEvent` and `/a/as`, `/a/ar` handlers (Phase 7a, `rs-thread-mesh`)
   - [x] MeshCoP and Network Data handlers (`/a/sd`, `/c/*`, `/n/*`) wired in `rs-thread-instance/src/tmf.rs`
 - [x] Phase 5b: DTLS 1.2 + EC-JPAKE (CoAPS for commissioning, ADR 0001): `rs_thread_core::crypto::ecjpake` (feature `ecjpake`, RustCrypto `p256`, all mbedTLS self-test vectors), crate `rs-thread-dtls` (sans-IO DTLS 1.2, `TLS_ECJPAKE_WITH_AES_128_CCM_8` only, client + server, cookies, retransmission, fragmentation, KEK) and `rs_thread_dtls::coaps::Coaps` behind `rs_thread_coap::endpoint::SecureTransport`; manually interop-tested against mbedTLS 3.6.0 `ssl_server2`/`ssl_client2`
   - [ ] Automated differential/interop handshakes against `openthread-sys` / mbedTLS (Joiner and Commissioner, both roles, lossy links) (Phase 11)
-  - [ ] Hardware P-256 backends for the `ecjpake::P256` trait (CryptoCell, CRACEN) and an rs-matter `EcPoint`/`EcScalar` adapter (Phase 12; ESP ECC in Phase 17)
   - [ ] Fuzz the record/handshake parsers and the EC-JPAKE readers (Phase 11)
   - [ ] Security review of the EC-JPAKE/DTLS code before M4 (ADR 0001); include the commissioning decisions listed under Phase 8b
   - [x] Wire into MeshCoP Joiner / Commissioner / Border Agent (relay, connection-attempt limits, guard times) (Phase 8b; the roles own `rs_thread_dtls::Session` directly via `rs_thread_meshcop::secure`)
@@ -250,7 +246,6 @@ Security-relevant decisions for the review before M4:
 - [x] Multicast Listener Registration (MLR) (1.2): `mlr` (device and child groups, `/n/mr`, timeouts, reregistration, failed addresses, `MlrState` in `Child`)
   - [x] Commissioner MLR (`mlr reg`: Commissioner Session ID / Timeout TLVs; end devices with a Thread 1.1 parent register through the service ALOC)
 - [x] Enhanced CSL (Phase 9c): SSED child side (`rs_thread_mle::csl`: parameters, parent metric, poll period, response wait), parent side (`Child` CSL state, CSL timeout, `MleEnv::{csl_clock_accuracy, csl_child_update, csl_child_desync}`, `Mle::child_csl_synchronized`), CSL frame hand-over to the MAC (`rs_thread_mesh::indirect`), CSL IE in data polls (`rs_thread_mac`)
-  - [ ] CSL wake-up (Thread 1.4): wake-up coordinator and wake-up end device (see the Phase 2 item)
   - [x] Glue in the `Instance` and end-to-end test: CSL IE receptions (frames and data polls) reach `Mle::child_csl_synchronized` and start the MAC's CSL child tracking (`Mac::csl_child_sample`), `csl_flush` / `parent_frame_received` / `Mac::set_csl` are called, the MAC puts the CSL IE into every frame an SSED sends to its parent, MLE messages of a CSL receiver are link-secured (OT `MeshForwarder` rule), the forwarder leaves room for the CSL IE (`CSL_IE_OVERHEAD`), frames for a CSL child wait in the MAC as 2015 frames until its window, a retransmitted frame with a CSL IE triggers a data poll; end-to-end over the virtual-time medium (`rs-thread-sim/tests/csl.rs`)
   - [x] `v1_2_test_csl_transmission` with the leader OpenThread and the SSED rs-thread ends at the last step: after the leader was away for longer than the timeout and came back, no Child Update Request of the SSED is seen within 5 s (the child counted no link failures of its parent: data polls without ACK now count, 4 in a row, 15 with CSL, and the child detaches and attaches anew like OT `UpdateNeighborOnSentFrame`; the data frames to the parent do not count yet)
   - [x] Live CSL period change on the nRF52840: the timed receive windows started 0.4 to 0.9 ms late (the backend moved a window handed over less than 3 ms ahead; the executor latency from the MAC timer to the driver call ate the margin), so the parent's frames were missed after the attach and after every change; the MAC timer lead of the Nordic backend is 5000 us now; 500 -> 100 -> 200 -> 1000 -> 500 ms, 50 of 50 pings at each period, no unacked parent frame (docs/csl-hardware.md)
@@ -351,7 +346,6 @@ Security-relevant decisions for the review before M4:
     - [ ] BLE coexistence measurements (throughput / timing; functionally verified: Thread attaches within about 1 s while a BLE connection is open, full `chip-tool pairing ble-thread` works); `TRANSMIT_RETRIES` is not offered by the driver, the MAC keeps the retry loop
   - [x] Flash-backed settings: `rs-thread-flash` (RAM image + async two-bank log writer over any async `NorFlash`; CRC-protected per-key entries, compaction with the header written last, power-cut tests at every flash operation on the host), `rs_thread_nrf::Flash` (`nrf_mpsl::Flash` through MPSL timeslots with `radio-nrf802154`, NVMC with `radio-embassy`), `rs_thread_matter::flash_kv::FlashKv` (`KvBlobStore`), regions in `memory.x` (last 24 KiB, survive a reflash), factory reset with Button 1 at boot. On the DK: the `node` restores ML-EID, RLOC16 and role after a reset and is child again after 20 ms (fresh attach 820 ms), frame counters grow across resets (3000, 4000, 5010), peer RxErrSec 0; the light reloads its key-value store and Thread settings. Not verified: Button 1 on the board (a feature forces the reset instead), power cut on the board, rs-matter fabrics (no commissioning yet)
   - [x] BLE for Matter commissioning on the light: Nordic SoftDevice Controller (`nrf-sdc` 0.4, peripheral library) and `trouble-host` 0.8 on the MPSL instance of the 802.15.4 driver, BTP GATT peripheral ported from `rs-matter-embassy` (`rs_thread_matter::ble`, feature `ble-trouble`), `run_thread` with `ThreadCoexRunner` (BLE next to Thread); the unprovisioned light advertises (discriminator 3840, seen from a Mac while Thread runs as router), a commissioned one does not, BLE stops when commissioning completes (on-network rehearsal with the BLE firmware: PASE window, CommissioningComplete, toggle, reboot stays commissioned). Flash 950 KiB, static RAM 201 KiB (`docs/memory-budget.md`). Not verified on the board: `chip-tool pairing ble-thread` end to end (macOS needs Apple's Matter BLE developer profile, section 5a of `docs/thread-border-router.md`)
-  - [ ] CryptoCell / hardware crypto (the RAM reduction is done, see above)
   - [x] Interop against OpenThread (`ot-cli-ftd`, ot-nrf528xx `d2c0b13` / OpenThread `e5629fa`, second DK, `examples/nrf52840-leader --bin node`, channel 25), `radio-nrf802154` backend: rs-thread attaches as child in 1 to 7 s, upgrades to router (peer router table: link quality 3/3), pings both ways with 0 loss over hundreds of echoes (RTT 10 to 30 ms), rs-thread Leader with the OpenThread node joining as child and router, leader reset (partition merge, takeover by the peer after 120 s), 12 min run without retries, security or channel access errors. Bugs found and fixed: MLE Announce (key ID mode 2) reached the driver unsecured (`KEY_ID_INVALID`), key index of queued frames after a key sequence switch
   - [ ] Interop with the `radio-embassy` backend: rs-thread does not attach to the OpenThread Leader (no Parent Response seen, peer counts 8 security errors and no unicast TX) and an rs-thread Leader is not joined by the peer; the Nordic-driver backend works, so the cause is in the software MAC path or the embassy-nrf radio layer (a packet capture is needed; not diagnosed yet)
   - [x] Interop CSL (rs-thread SSED under the OpenThread parent, see `docs/csl-hardware.md`); the reverse direction needs an OpenThread build with the CSL receiver
@@ -396,7 +390,7 @@ Security-relevant decisions for the review before M4:
 
 - [x] Add Github actions to build and release with trusted publishing
 - [x] Push to Github (PR #10 merged)
-- [ ] Release crates to crates.io (blocked: rs-matter git dep, not yet on crates.io)
+- [ ] Release crates to crates.io
 - [x] Announce / Market rs-thread (email drafts: announcement for rs-matter / embedded Rust community, OpenThread bug findings, Thread Group spec issues)
 
 ## Phase 16 – Port ot-br-posix
@@ -493,8 +487,7 @@ The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread
   - `EspP256: P256` delegates to `SoftP256`; note left that RSA/MPI acceleration is a future optimization
   - `EcdsaP256 for EspCrypto` delegates to `SoftCrypto`
   - ESP32-C6 RSA/MPI confirmed to expose `RsaModularMultiplication` for Montgomery multiply — full MPI-backed P-256 deferred (no ECC accelerator, 2–3× speedup estimate, needs §§ of field-arithmetic wrapper)
-- [ ] Benchmark `EspAes128` vs. `SoftAes128` and document in `docs/memory-budget.md`
-- [ ] `EspCrypto` referenced in Phase 12 as "Phase 17" deliverables; close those items once benchmarks done
+  - Correction (2026-12-01): the ESP32-C6 has an ECC accelerator (esp-hal `ecc`: P-192 / P-256 affine and Jacobian point multiplication and point verification, no point addition) but no constant-time mode (`ecc.supports_enhanced_security` is false on the C6). Open hardware crypto work is in Phase 20
 
 ### 17d – `examples/esp32c6-light` (rs-matter on-off light)
 
@@ -523,7 +516,6 @@ The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread
   - `esp-println` added for UART diagnostics alongside `defmt-rtt`
 - [ ] Hardware interop against `ot-cli-ftd` on a second board (ESP32-C6-DevKitC-1 as OT node, or nRF52840 DK) — attach as child to ot-br-posix and to `rsthread-br-posix` done (`docs/esp32c6-hardware.md`); the protocol below is open:
   - Child attach, router upgrade, pings both ways, leader reset / partition merge; same 12-min protocol as nRF interop
-  - [ ] CSL interop (rs-thread SSED under an OT parent; OT SSED under rs-thread parent) if `EspRadio` advertises `TIMED_RECEIVE` / `CSL_RECEIVER` caps
 - [ ] Thread-cert pass-rate with ESP32-C6 in virtual time (`rs-thread-cli-vt` built for `riscv32imac`):
   - 5.x / 9.x all-OT, each-node, all-rs-thread; LowPower (SED/SSED); same harness as `crates/rs-thread-sim/tests/thread_cert.rs`
   - [ ] Update `docs/test-status.md` with ESP32-C6 results
@@ -535,7 +527,7 @@ The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread
 
 ## Phase 18 – Maintenance
 
-- [ ] Align with current OpenThread main branch
+- [ ] Align with current OpenThread main branch / v2026.12.0 tag
 - [ ] Align with later Thread versions
 - [x] Flash / RAM analysis of the nRF52840 firmware (`docs/flash-ram-analysis.md`, scripts in `tools/size-analysis/`): no excess monomorphization; `joiner` feature (instance, meshcop, embassy) and `dns-client` feature of `rs-thread-matter`, both off in the firmware (light -55.9 kB flash, -16.2 kB RAM; leader -47.4 kB flash, -8.2 kB RAM); `node` binary of the leader builds again (`ping` feature)
 - [ ] Release profile of the firmware: `opt-level = "z"` (light -87 kB flash, measured), `DEFMT_LOG = "warn"` (-7 kB), `--cfg sha2_backend_soft="compact"` (-7 kB); check on the DK first: PASE / CASE time and MRP retransmissions with the slower crypto, stack high-water
@@ -549,6 +541,56 @@ The `rs-thread-platform::Radio` trait is already identical to `esp-rs/openthread
 - [ ] Software MAC paths that are dead with a radio that does them in hardware (`radio-nrf802154`: CSMA-CA, software ACK, frame security; about 5 kB in the leader): the MAC chooses at run time from `SoftMacNeeds`, a feature split would let the Nordic build drop them
 - [ ] Const-generic cores (`BufPool<N, SIZE>`, `coap::Endpoint<..>` capacities) on slices so one copy serves every capacity (~2.5 kB)
 - [ ] Per-crate builds with feature subsets fail (unified workspace builds hide it): `cargo check -p rs-thread-mle --tests` (test-support uses link-metrics / CSL APIs), `-p rs-thread-mac --no-default-features --features csl` (`VendorIe` import), `rs-thread-cli` with single groups (`settings.rs` CSL calls without `csl`, `dns.rs` uses `crate::srp` without `srp`, `netdata.rs` publisher without `border-router`) — so the leader's `cli` firmware does not build with `cli-all`; `rs-thread-embassy --no-default-features --features ftd --tests` (`rs-thread-sim` `RadioAction::SetCsl` / `ReceiveAt` not matched)
+
+## Phase 19 – CSL (blocked)
+
+**Blocked by** Phase 18 "Align with current OpenThread main branch / v2026.12.0 tag": OT's wake-up code (`src/core/mac/wakeup_tx_scheduler.*`, `src/core/mac/sub_mac_wed.cpp`, `src/core/config/wakeup.h`, the wake-up parts of `Mle` / `Mac` / `SubMac`) is still moving; build these items against the aligned OT version. The CSL receiver / transmitter, enhanced CSL and the CSL hardware tests are done (Phases 2, 9 and 12).
+
+- [ ] CSL broadcast / wake-up frame (TL2 wake-up coordinator and end device, Thread 1.4): the wake-up frame builder / parser, Rendezvous Time / Connection IEs and the Wake-up Channel TLV exist; still to build:
+  - [ ] Wake-up coordinator: the wake-up transmit sequence (OT `WakeupTxScheduler`, `OPENTHREAD_CONFIG_WAKEUP_COORDINATOR_ENABLE`), connection retries, the rendezvous with the Parent Request
+  - [ ] Wake-up end device: the wake-up listen window (OT `SubMac` WED, `OPENTHREAD_CONFIG_WAKEUP_END_DEVICE_ENABLE`) and the attach after a wake-up frame
+- [ ] Timed receive / transmit in the simulated radio (`RECEIVE_TIMING`, `TRANSMIT_TIMING`): that path of the MAC (`ReceiveAt`, `SetCsl`, radio-timed tx) is covered by unit tests only
+- [ ] ESP32-C6: CSL interop (rs-thread SSED under an OT parent; OT SSED under rs-thread parent) if `EspRadio` advertises `TIMED_RECEIVE` / `CSL_RECEIVER` caps
+
+## Phase 20 – Hardware crypto backends (ESP32-C6, nRF52840)
+
+**Goal**: hardware crypto under the Thread stack (`InstanceCrypto`) and rs-matter (`rs_matter_crypto::Crypto`) on the two boards, with measured gains. Every firmware runs `SoftCrypto` today; `EspCrypto` (hardware AES, 17c) is initialised in `esp32c6-light` but not wired. nRF54L15 CRACEN stays with the nRF54L15 item (Phase 12) until nRF54 board support exists.
+
+**Facts the plan is built on**
+- Traits: `rs_thread_core::crypto::{Aes128, Sha256, HmacSha256, AesCmac, CryptoBackend}` (SHA / HMAC / CMAC have software defaults), `ecdsa::EcdsaP256`, `ecjpake::curve::P256`; `rs_thread_instance::InstanceCrypto` (only `SoftCrypto` implements it). rs-matter 0.5.1: `rs_matter_crypto::Crypto` (hash, HMAC, KDF, PBKDF, AEAD, `PublicKey`, `SigningSecretKey`, `EcScalar`, `EcPoint`; backends `rustcrypto`, `mbedtls`, `openssl`).
+- ESP32-C6 (esp-hal 1.2): `aes` (used), `sha` (SHA-256), `ecc` (P-256 point multiplication and verification, **no constant-time mode**, no point addition), `rsa` (big-number). Secret scalars (EC-JPAKE, ECDSA signing, PASE / CASE ephemeral keys) must not go to the ECC block unless the timing risk is accepted (decision below); ECDSA verification (public scalars) may.
+- nRF52840: the ECB peripheral (AES-128 block, documented) is also used by the 802.15.4 driver for transmit security (`nrf_802154_aes_ccm_acc_ecb.c`, interrupt-driven, handles `ERRORECB`) and, in `nrf52840-light`, by the SoftDevice Controller; MPSL (linked by both firmwares through `rs-thread-nrf`) offers `mpsl_ecb_block_encrypt` for shared use. CryptoCell CC310 has no public register documentation and no Rust driver (embassy-nrf has its RNG only); it is usable only through Nordic's closed-source `nrf_cc310_mbedcrypto` (nrfxlib, Nordic 5-clause licence), which none of the vendored crates (`nrf-802154-sys`, `nrf-sdc-sys`, `nrf-mpsl-sys`) contain.
+
+**Execution** (sub-agents, see the OpenTrust sub-agent workflow): one agent per batch in its own worktree, stacked branches `phase20-a-…`, `phase20-b-…`, `phase20-c-…`, commit per task, at most two agents in parallel (B and C after A). `general-purpose` agents (the `opentrust-worker` definition no longer exists): Sonnet for A, B1/B3/B4, C and the docs; **Opus for B2** (ECC / ECDSA). Agents run host tests with `-p` only and their own `CARGO_TARGET_DIR`; they build the firmwares but do not flash: hardware runs (one board at a time) are done in the main session after each batch. Agents follow `CLAUDE.md` (fmt, clippy, doc), describe missing features instead of phase numbers in code, record OT deviations in `RSTHREAD-OPENTHREAD-DIFFERENCES.md`.
+
+### 20a – Common groundwork (Sonnet)
+
+- [x] A1. Backend conformance suite: `rs_thread_core::crypto::conformance` (feature `conformance`, `no_std`, no alloc) running the existing spec / OT / mbedTLS vectors (CCM* M=0/4/8/16, AES-CMAC, HMAC-SHA256, SHA-256, KDF / MAC / MLE keys, PSKc, KEK, ECDSA sign / verify, EC-JPAKE self-test, P-256 point encode / decode / invalid points) against any `CryptoBackend + EcdsaP256` and `P256`; `SoftCrypto` passes it in a host test; returns a pass / fail summary usable from a firmware (built: `crypto::conformance` with `run_backend<C: CryptoBackend + EcdsaP256>` and `run_curve<P: P256, B: CryptoBackend>` (the backend supplies the SHA-256 of EC-JPAKE), `Report` with the first 8 failure names; sections are public so a partial backend can run `section_primitives` / `section_ccm` / `section_kdf` / `section_pskc` / `section_ecdsa` alone; the unit tests of `crypto/tests.rs` call the same sections for `SoftCrypto` and the generic-HMAC/CMAC backend. Not covered: `Clone` of hash / MAC states (not required by the traits))
+- [x] A2. Benchmark harness: `rs_thread_core::crypto::bench` (feature `bench`) timing AES block, CCM* of a 127-byte frame, SHA-256 / HMAC of 1 kB, CMAC, P-256 `mul_base` / `mul`, one EC-JPAKE round, ECDSA sign / verify, with a caller-supplied clock; firmware bins `examples/nrf52840-leader/src/bin/cryptobench.rs` and `examples/esp32c6-leader/src/bin/cryptobench.rs` that run conformance + bench and print over defmt (built: `crypto::bench` with `BenchClock`, `Iterations`, `Results` of `(name, iterations, total_ticks)`, `micros_per_op`, `run_backend` / `run_curve` (EC-JPAKE round one and round two timed separately); firmware: `cargo build --release --bin cryptobench --features cryptobench` in `examples/nrf52840-leader` (DWT cycle counter, RTT; about 167 KB flash, 12 KB static RAM) and `examples/esp32c6-leader` (`esp_hal::time::Instant`, soft run and `EspCrypto` / `EspP256` run, RTT or `log-serial`; about 214 KB flash, 4.3 KB static RAM); not run on hardware yet)
+- [x] A3. Main session: both bins run on the DK and the C6 (2026-12-02; C6 at its 80 MHz default clock), all conformance checks pass on `SoftCrypto` (both boards) and `EspCrypto`; baseline in `docs/memory-budget.md` ("Crypto timing"): software CCM* of a 127-byte frame 1.9 ms (nRF52840) / 1.2 ms (C6), C6 hardware AES 0.57 ms; P-256 multiplication 300 ms / 158 ms; EC-JPAKE handshake about 3.7 s / 2 s
+  - [ ] PASE / CASE durations of a BLE commissioning run (light firmwares; needs the border router with its RCP)
+
+### 20b – ESP32-C6 (`rs-thread-esp`)
+
+- [ ] B0a. ESP32-C6 CPU clock: all ESP firmwares run at the esp-hal default of 80 MHz (`esp_hal::Config::default()`); switch `esp32c6-leader`, `esp32c6-light` and `cryptobench` to `CpuClock::max()` (160 MHz), re-run `cryptobench`, check power / radio behaviour on hardware
+- [ ] B0. (Sonnet) `EspAes128`: fail loudly when `EspCrypto::init` was not called (today the block is returned unchanged, i.e. plaintext), keep the key loaded across blocks (25 µs per block today, the peripheral needs about 1 µs), consider DMA mode for CCM* / CMAC; re-run `cryptobench`
+- [ ] B1. (Sonnet) `EspSha256` on `esp_hal::sha` (SHA-256), `Clone` through saved digest context (or software fallback when the peripheral is busy), `HmacSha256` on top; `EspCrypto` uses them; peripheral shared between the Thread and rs-matter tasks behind a critical-section mutex like `EspAes128`
+- [ ] B2. (Opus) `EspP256`: ECDSA **verification** on the ECC block (u1·G + u2·Q via two hardware multiplications and a software addition, or `AffinePointVerificationAndMultiplication`), point validation in `decode` with `AffinePointVerification`; signing, EC-JPAKE and everything with a secret scalar stay on `SoftP256` unless the decision below says otherwise; differential tests against `SoftP256` with random and edge-case inputs (identity, invalid points, scalar 0 / n-1)
+- [ ] B3. (Sonnet) `impl InstanceCrypto for EspCrypto` (`Curve = EspP256`); `esp32c6-leader` and `esp32c6-light` use `EspCrypto` for the Thread stack (feature `hw-crypto`, default on; `SoftCrypto` without it)
+- [ ] B4. (Sonnet) rs-matter backend `rs_thread_esp::matter::EspMatterCrypto`: wraps rs-matter's `rustcrypto` backend and replaces SHA-256 / HMAC (hardware SHA), AES-CCM AEAD (hardware AES) and public-key verification (B2); no heap; `esp32c6-light` uses it; if `Crypto`'s associated types do not allow a partial override, report what upstream rs-matter change would be needed instead of forking
+- [ ] B5. Main session: conformance + bench on the C6; BLE commissioning + CASE + toggle (procedure in `CLAUDE.md`); compare PASE / CASE time, flash and RAM against A3
+
+### 20c – nRF52840 (`rs-thread-nrf`, Sonnet)
+
+- [ ] C1. ECB sharing: read the driver's ECB use (`nrf_802154_aes_ccm_acc_ecb.c`, `ERRORECB` recovery) and MPSL's `mpsl_ecb_block_encrypt`; document in `crates/rs-thread-nrf/src/lib.rs` which path is safe while the radio transmits secured frames and while the SoftDevice Controller runs (expected: `mpsl_ecb_block_encrypt` whenever MPSL is linked)
+- [ ] C2. `NrfAes128` on that path and `NrfCrypto: CryptoBackend + InstanceCrypto` (hardware AES, software SHA / HMAC / P-256 / ECDSA), feature `hw-aes`; `nrf52840-leader` (all bins) and `nrf52840-light` use it; an rs-matter AEAD override like B4 only if A3 / C3 show the AES share of PASE / CASE is worth it
+- [ ] C3. Main session: conformance + bench on the DK; 30 min OT interop (attach, pings, no MAC security errors on either side) and a BLE commissioning run while Thread traffic flows (ECB contention between rs-thread, the 802.15.4 driver and the SoftDevice Controller)
+
+### 20d – Decisions and wrap-up
+
+- [ ] Decision (user, after A3): ESP32-C6 ECC for secret scalars without a constant-time mode — accept the timing risk for EC-JPAKE / ECDSA signing / PASE / CASE, or keep verification only
+- [ ] Decision (user, after A3 / C3): CryptoCell CC310 on the nRF52840 through Nordic's closed-source `nrf_cc310_mbedcrypto` (new `-sys` crate, Nordic licence) — only if the P-256 share of commissioning time justifies it
+- [ ] (Haiku) Docs: results in `docs/memory-budget.md` / `docs/esp32c6-hardware.md`, backend notes in `crates/rs-thread-esp` / `crates/rs-thread-nrf` docs, the hardware backends added to the Phase 13 security review list, PLAN items ticked
 
 ## Milestones
 

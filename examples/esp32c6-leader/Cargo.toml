@@ -36,6 +36,15 @@ cli-all = [
     "cli-srp", "cli-dns", "cli-udp", "cli-commissioning",
 ]
 
+# `cryptobench` binary: conformance suite + benchmark of the crypto backends
+# (`rs-thread-core` features `conformance`, `bench`, `ecjpake`; `EspP256` and
+# the ECDSA support of `EspCrypto` from `rs-thread-esp/ecdsa`). The other
+# binaries do not include them.
+cryptobench = ["rs-thread-core/conformance", "rs-thread-core/bench", "rs-thread-esp/ecdsa"]
+# `cryptobench` binary: defmt over the USB-Serial-JTAG serial port instead of
+# RTT (view with `espflash --monitor --log-format defmt`).
+log-serial = ["esp-println/defmt-espflash"]
+
 # Factory-reset-on-every-boot (test aid, same as nRF example).
 test-factory-reset = []
 
@@ -82,6 +91,11 @@ critical-section = "1.1"
 name = "cli"
 path = "src/bin/cli.rs"
 required-features = ["cli"]
+
+[[bin]]
+name = "cryptobench"
+path = "src/bin/cryptobench.rs"
+required-features = ["cryptobench"]
 
 [profile.release]
 opt-level     = "s"

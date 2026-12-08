@@ -10,6 +10,8 @@
 //! - `soft`: RustCrypto software backend `SoftCrypto` (feature `soft-crypto`).
 //! - [`ecdsa`]: ECDSA P-256 / SHA-256 signing for SRP SIG(0) (backend trait;
 //!   software implementation behind feature `ecdsa`).
+//! - `conformance`: known-answer suite for backends (feature `conformance`).
+//! - `bench`: timing harness for backends (feature `bench`).
 //! - `ecjpake`: EC-JPAKE on P-256 for DTLS `TLS_ECJPAKE_WITH_AES_128_CCM_8`
 //!   (feature `ecjpake`, RustCrypto `p256`; ADR
 //!   `docs/decisions/0001-ecjpake-dtls.md`).
@@ -24,7 +26,11 @@
 //! drop; [`ThreadKeys`](kdf::ThreadKeys) is.
 
 pub mod backend;
+#[cfg(feature = "bench")]
+pub mod bench;
 pub mod ccm;
+#[cfg(any(test, feature = "conformance"))]
+pub mod conformance;
 pub mod ecdsa;
 #[cfg(feature = "ecjpake")]
 pub mod ecjpake;

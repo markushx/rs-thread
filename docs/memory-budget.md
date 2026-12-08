@@ -325,3 +325,48 @@ commissionable service. Measured on the nRF52840 light (BLE build, nrf802154):
 The size of one SRP update message is not bounded by the slot count: with all
 slots filled and five subtypes on the commissionable service it can approach the
 1232 byte UDP payload of the client.
+
+## Crypto timing (measured, `cryptobench`)
+
+Software baseline and the ESP32-C6 hardware AES, measured 2026-12-02 with the
+`cryptobench` bins (`--features cryptobench`; `rs_thread_core::crypto::bench`,
+release builds with the examples' `opt-level = "s"`). Before timing, every
+backend passed the conformance suite (`rs_thread_core::crypto::conformance`:
+107 backend checks, 56 curve / EC-JPAKE checks).
+
+| Case | nRF52840 `SoftCrypto` (64 MHz, DWT) | ESP32-C6 `SoftCrypto` (80 MHz) | ESP32-C6 `EspCrypto` (hardware AES) |
+|---|---:|---:|---:|
+| AES-128 block (key schedule not timed) | 94 µs | 60 µs | 25 µs |
+| CCM*, 127-byte frame, MIC-32 | 1.89 ms | 1.18 ms | 0.57 ms |
+| SHA-256, 1 KiB | 0.89 ms | 0.97 ms | 0.97 ms (software) |
+| HMAC-SHA256, 1 KiB | 1.10 ms | 1.17 ms | 1.17 ms (software) |
+| AES-CMAC, 1 KiB | 6.29 ms | 4.11 ms | 1.79 ms |
+| P-256 `mul_base` | 300 ms | 158 ms | 158 ms (software) |
+| P-256 `mul` | 300 ms | 158 ms | 158 ms (software) |
+| ECDSA sign | 621 ms | 332 ms | 332 ms (software) |
+| ECDSA verify | 335 ms | 176 ms | 176 ms (software) |
+| EC-JPAKE round 1 (client write + server read) | 2.45 s | 1.30 s | 1.30 s (software) |
+| EC-JPAKE round 2 (server write + client read) | 1.23 s | 0.65 s | 0.65 s (software) |
+
+Observations:
+
+- Every secured 802.15.4 frame the MAC handles in software costs one CCM*
+  (about 1.9 ms on the nRF52840, 1.2 ms on the C6 in software). On the nRF52840
+  the 802.15.4 driver secures transmitted frames itself; received frames and MLE
+  messages go through `SoftCrypto`.
+- The ESP32-C6 hardware AES block takes 25 µs although the AES peripheral itself
+  needs about 1 µs: `EspAes128` writes the key and takes a critical section for
+  every block. Keeping the key loaded (or using DMA mode for CCM* / CMAC runs)
+  should cut most of it.
+- `EspAes128::encrypt_block` leaves the block unchanged when `EspCrypto::init`
+  has not been called. It must fail loudly instead (panic or a software fallback),
+  since a silent no-op returns plaintext as ciphertext.
+- The ESP32-C6 runs at 80 MHz: `esp_hal::Config::default()` (used by
+  `cryptobench`, `esp32c6-leader` and `esp32c6-light`) selects
+  `CpuClock::_80MHz`. At `CpuClock::max()` (160 MHz) every software case should
+  take about half the time, before any hardware acceleration.
+- P-256 dominates commissioning: a Thread Joiner's EC-JPAKE handshake is about
+  3.7 s of curve arithmetic on the nRF52840 (2 s on the C6). Matter PASE / CASE
+  use rs-matter's own RustCrypto P-256, which has the same cost per multiplication.
+- PASE / CASE durations of a BLE commissioning run are not measured yet (the
+  border router's RCP was not attached for this run).
