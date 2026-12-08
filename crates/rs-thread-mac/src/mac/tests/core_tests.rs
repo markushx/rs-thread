@@ -325,6 +325,7 @@ fn software_ack_frame_pending_from_src_match() {
         Event::DataPollReceived {
             src: short(PEER_SHORT),
             frame_pending: true,
+            #[cfg(feature = "csl")]
             csl: None,
             secured: false,
             lqi: None,
@@ -721,6 +722,7 @@ fn indirect_queue_and_frame_pending() {
         [Event::DataPollReceived {
             src: short(CHILD),
             frame_pending: true,
+            #[cfg(feature = "csl")]
             csl: None,
             secured: false,
             lqi: None,

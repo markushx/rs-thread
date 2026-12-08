@@ -129,9 +129,11 @@
 //!
 //! # Capacities
 //!
-//! `Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ>` has const generics for the
-//! direct queue, indirect queue, event queue, pending data polls, short ->
-//! extended address map and CSL children, defaulting to the `*_LEN`
+//! `Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ, PSUB, PINI>` has const generics
+//! for the direct queue, indirect queue, event queue, pending data polls, short
+//! -> extended address map, CSL children and the two Enhanced-ACK probing
+//! tables (subject: initiators reported to; initiator: subjects tracked),
+//! defaulting to the `*_LEN`
 //! constants. [`Mac::new`] and [`MacDriver::init`] use the defaults;
 //! [`Mac::with_capacities`] and [`MacDriver::new`] take others.
 //!

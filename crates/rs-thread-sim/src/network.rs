@@ -322,6 +322,11 @@ impl Network {
                 self.nodes[i].inst.handle_radio_energy_scan_done(-100, now);
             }
             RadioAction::Transmit(tx) => self.transmit(i, tx),
+            // `SetCsl` / `ReceiveAt` exist when the MAC has `csl`, which
+            // another crate can enable without this crate's `csl`.
+            #[cfg(not(feature = "csl"))]
+            #[allow(unreachable_patterns)]
+            _ => {}
         }
     }
 

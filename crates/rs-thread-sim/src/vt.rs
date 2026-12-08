@@ -760,6 +760,11 @@ impl VtRadio {
                     abort_at: tx.abort_at.map(|i| i.as_micros().saturating_sub(TIME_BASE)),
                 });
             }
+            // `SetCsl` / `ReceiveAt` exist when the MAC has `csl`, which
+            // another crate can enable without this crate's `csl`.
+            #[cfg(not(feature = "csl"))]
+            #[allow(unreachable_patterns)]
+            _ => {}
         }
     }
 

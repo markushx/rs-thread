@@ -14,8 +14,8 @@ publish = false
 # RSTHREAD_DATASET) advertises and waits for its Thread network over BLE.
 # `--no-default-features` builds the Thread-only light.
 default = ["ble", "log-rtt", "hw-crypto"]
-# Hardware AES-128, SHA-256 and HMAC-SHA256 under the Thread stack (see
-# esp32c6-leader). `--no-default-features --features ble,log-rtt` builds the
+# Hardware AES-128, SHA-256, HMAC-SHA256 and ECDSA verification (ECC block)
+# under the Thread stack and rs-matter (see esp32c6-leader). `--no-default-features --features ble,log-rtt` builds the
 # software variant.
 hw-crypto = ["esp32c6-leader/hw-crypto", "rs-thread-esp/instance", "rs-thread-esp/matter"]
 # BLE and 802.15.4 share the RF front end; the commissioner sends

@@ -1,0 +1,108 @@
+[package]
+name = "rs-thread-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rand_core = { version = "0.10", default-features = false }
+heapless = "0.9"
+rs-thread-core = { path = "../crates/rs-thread-core", features = ["soft-crypto", "ecjpake", "ecdsa"] }
+rs-thread-mac = { path = "../crates/rs-thread-mac" }
+rs-thread-lowpan = { path = "../crates/rs-thread-lowpan" }
+rs-thread-mle = { path = "../crates/rs-thread-mle", default-features = false }
+rs-thread-coap = { path = "../crates/rs-thread-coap" }
+rs-thread-meshcop = { path = "../crates/rs-thread-meshcop", default-features = false }
+rs-thread-mesh = { path = "../crates/rs-thread-mesh", default-features = false }
+rs-thread-dns = { path = "../crates/rs-thread-dns", features = ["srp-server"] }
+rs-thread-dtls = { path = "../crates/rs-thread-dtls" }
+
+# Standalone: not a member of the main workspace (root `exclude`).
+[workspace]
+
+[profile.release]
+debug = 1
+opt-level = 1
+overflow-checks = true
+debug-assertions = true
+
+[[bin]]
+name = "mac_frame"
+path = "fuzz_targets/mac_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lowpan"
+path = "fuzz_targets/lowpan.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mle_tlv"
+path = "fuzz_targets/mle_tlv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "coap_message"
+path = "fuzz_targets/coap_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "meshcop_dataset"
+path = "fuzz_targets/meshcop_dataset.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "netdata"
+path = "fuzz_targets/netdata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns_wire"
+path = "fuzz_targets/dns_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "srp_server"
+path = "fuzz_targets/srp_server.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dtls_record"
+path = "fuzz_targets/dtls_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dtls_session"
+path = "fuzz_targets/dtls_session.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ecjpake_reader"
+path = "fuzz_targets/ecjpake_reader.rs"
+test = false
+doc = false
+bench = false

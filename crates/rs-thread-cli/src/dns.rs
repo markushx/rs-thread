@@ -242,7 +242,7 @@ where
             .map_or((Ipv6Addr::UNSPECIFIED, 0), |a| (a.addr, a.ttl));
         ln!(self.o, "{p}HostAddress:{} TTL:{}", Ip6(addr), ttl);
         out!(self.o, "{p}TXT:");
-        crate::srp::output_txt(self.o, &s.txt);
+        crate::util::output_txt(self.o, &s.txt);
         ln!(self.o, " TTL:{}", s.txt_ttl);
     }
 

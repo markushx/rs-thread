@@ -4,7 +4,9 @@
 use core::fmt;
 
 use rand_core::CryptoRng;
-use rs_thread_core::crypto::backend::{CryptoBackend, HmacSha256, Sha256};
+#[cfg(feature = "dtls-server")]
+use rs_thread_core::crypto::backend::HmacSha256;
+use rs_thread_core::crypto::backend::{CryptoBackend, Sha256};
 use rs_thread_core::crypto::ecjpake::{
     EcJpake, P256, ROUND_ONE_MAX_LEN, ROUND_TWO_MAX_LEN, Role as JpakeRole,
 };
@@ -135,6 +137,8 @@ pub struct Received {
     pub app_data: Option<usize>,
 }
 
+// The server states are only entered with `dtls-server`.
+#[cfg_attr(not(feature = "dtls-server"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hs {
     ClientWaitHello,
@@ -777,6 +781,7 @@ where
         Ok(())
     }
 
+    #[cfg_attr(not(feature = "dtls-server"), allow(unused_variables))]
     fn handle_fragment<R: CryptoRng + ?Sized>(
         &mut self,
         now: Instant,
@@ -1194,7 +1199,10 @@ where
         self.jpake = None;
         self.master.zeroize();
         self.flight.clear();
-        self.pending_hvr = None;
+        #[cfg(feature = "dtls-server")]
+        {
+            self.pending_hvr = None;
+        }
         if !self.established {
             // Keys derived during an aborted handshake are never exported.
             self.kek = None;

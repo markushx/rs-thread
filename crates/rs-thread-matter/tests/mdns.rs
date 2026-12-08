@@ -533,3 +533,102 @@ fn moves_to_another_host_name_on_a_name_conflict() {
         Duration::from_secs(1800),
     );
 }
+
+/// The SRP server holds the service instance name for another key (the
+/// node ID was reused after a factory reset): YXDOMAIN, like for a host name
+/// conflict. The host is fine and must keep its name; the conflicting
+/// service is dropped (retried later, not renamed around), and registers
+/// once the server lets go of the name.
+#[test]
+fn keeps_the_host_name_on_a_service_name_conflict() {
+    let _g = serial();
+    let clks = [clock(), clock()];
+    let air = Air::new(2);
+    let pend = [Cell::new(None), Cell::new(None)];
+    let res0: Res<'_> = Res::new(instance(1), &clks[0]);
+    let res1: Res<'_> = Res::new(instance(2), &clks[1]);
+    let ots = [Ot::new(&res0), Ot::new(&res1)];
+    let ds = make_dataset(ots[0]);
+    let tasks = vec![
+        run_task(ots[0], &air, 0, &clks[0], &pend[0]),
+        run_task(ots[1], &air, 1, &clks[1], &pend[1]),
+    ];
+    let mac = ots[1].with(|i, _| i.ext_address().0);
+    let plain: String = mac.iter().map(|b| format!("{b:02X}")).collect();
+    // Every instance name conflicts (the empty prefix matches all).
+    let reg = RefCell::new(Registered {
+        conflict_service: Some(String::new()),
+        ..Registered::default()
+    });
+    let mut matter_cell = Box::<Matter<'_>>::new_uninit();
+    let matter = matter_cell.init_with(Matter::init(
+        &TEST_DEV_DET,
+        TEST_DEV_COMM,
+        &TEST_DEV_ATT,
+        MATTER_PORT,
+    ));
+    let crypto = default_crypto(rand::rng(), DAC_PRIVKEY);
+
+    drive(
+        &[&clks[0], &clks[1]],
+        &[&pend[0], &pend[1]],
+        tasks,
+        async {
+            form_network(&ots, &ds).await;
+            let server = async {
+                common::srp::serve(ots[0], &reg).await;
+            };
+            let node = async {
+                matter
+                    .open_basic_comm_window(300, &crypto, &NoNotify)
+                    .unwrap();
+                let netif = ThreadNetif::new(ots[1]);
+                let mut mdns = SrpMdns::new(ots[1]);
+                let stack = MatterNetStack::new(ots[1]);
+                let addrs = netif.addresses();
+                let run = mdns.run(
+                    matter,
+                    &crypto,
+                    &stack,
+                    &mac,
+                    Ipv4Addr::UNSPECIFIED,
+                    &addrs,
+                    1,
+                );
+                let check = async {
+                    // The conflict is answered, and the host (alone) registers.
+                    while reg.borrow().conflicts < 1 || reg.borrow().host.is_empty() {
+                        ots[1].wait_changed().await;
+                    }
+                    assert!(reg.borrow().instance("").is_none());
+                    // The server lets go of the name; the service retry
+                    // registers it.
+                    reg.borrow_mut().conflict_service = None;
+                    while reg.borrow().instance("").is_none_or(|i| i.port == 0) {
+                        ots[1].wait_changed().await;
+                    }
+                    let r = reg.borrow();
+                    // No renaming loop: a few conflicting updates at most,
+                    // and the host kept its plain name.
+                    assert!(r.conflicts <= 3, "{} conflicts", r.conflicts);
+                    assert!(
+                        r.host
+                            .to_ascii_uppercase()
+                            .starts_with(&format!("{plain}.")),
+                        "host {}",
+                        r.host
+                    );
+                };
+                match select(run, check).await {
+                    Either::First(r) => panic!("mdns run ended: {r:?}"),
+                    Either::Second(()) => {}
+                }
+            };
+            match select(server, node).await {
+                Either::First(()) => unreachable!(),
+                Either::Second(()) => {}
+            }
+        },
+        Duration::from_secs(1800),
+    );
+}

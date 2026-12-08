@@ -10,9 +10,10 @@ use rs_thread_platform::SettingsStore;
 
 use crate::Ctx;
 use crate::util::{
-    Args, E, Ip6, R, hex, ln, out, parse_hex_padded, parse_ip6, parse_prefix, parse_u8, parse_u16,
-    parse_u32,
+    Args, E, Ip6, R, hex, ln, out, parse_hex_padded, parse_ip6, parse_prefix, parse_u32,
 };
+#[cfg(feature = "border-router")]
+use crate::util::{parse_u8, parse_u16};
 
 /// A prefix as OT prints it: the words covered by the prefix length, then
 /// `::` (`fd00:dead:beef:cafe::/64`).
@@ -255,19 +256,23 @@ where
                 self.i.register_netdata();
                 Ok(())
             }
+            #[cfg(feature = "border-router")]
             "publish" if a.get(2) == "dnssrp" => self.publish_dnssrp(a),
+            #[cfg(feature = "border-router")]
             "publish" if a.get(2) == "prefix" => {
                 let cfg = parse_on_mesh(a, 3)?;
                 self.i
                     .publish_on_mesh_prefix(cfg, self.now)
                     .map_err(E::from)
             }
+            #[cfg(feature = "border-router")]
             "publish" if a.get(2) == "route" => {
                 let cfg = parse_route(a, 3)?;
                 self.i
                     .publish_external_route(cfg, self.now)
                     .map_err(E::from)
             }
+            #[cfg(feature = "border-router")]
             "publish" if a.get(2) == "replace" => {
                 let (addr, len) = parse_prefix(a.get(3))?;
                 let old = NetPrefix::from_addr(&addr, len)?;
@@ -276,11 +281,13 @@ where
                     .replace_published_external_route(old, cfg, self.now)
                     .map_err(E::from)
             }
+            #[cfg(feature = "border-router")]
             "unpublish" if a.get(2) != "dnssrp" && !a.get(2).is_empty() => {
                 let (addr, len) = parse_prefix(a.get(2))?;
                 let prefix = NetPrefix::from_addr(&addr, len)?;
                 self.i.unpublish_prefix(&prefix, self.now).map_err(E::from)
             }
+            #[cfg(feature = "border-router")]
             "unpublish" if a.get(2) == "dnssrp" => {
                 self.i.unpublish_dns_srp_service(self.now);
                 Ok(())
@@ -289,6 +296,7 @@ where
         }
     }
 
+    #[cfg(feature = "border-router")]
     /// `netdata publish dnssrp anycast <seq> [version]` and
     /// `netdata publish dnssrp unicast [addr] <port> [version]`.
     fn publish_dnssrp(&mut self, a: &Args<'_>) -> R {

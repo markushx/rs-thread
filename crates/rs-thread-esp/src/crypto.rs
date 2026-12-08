@@ -15,8 +15,11 @@
 //! | ECDSA sign, keys  | software (secret scalars, see below)                  |
 //!
 //! Call [`EspCrypto::init`] once at boot to hand the AES, SHA and ECC
-//! peripherals to the global driver.  After that, `EspCrypto` is a zero-size
-//! copyable token.
+//! peripherals to the global driver, before the `Instance` or rs-matter
+//! creates any cipher or hasher (earlier handles stay software).  After that,
+//! `EspCrypto` is a zero-size copyable token.  The CPU should run at 160 MHz.
+//! The overview (what runs where, sharing, the ECC k = 1 workaround, numbers)
+//! is the "Hardware crypto" section of the crate documentation.
 //!
 //! # `EspP256`
 //!

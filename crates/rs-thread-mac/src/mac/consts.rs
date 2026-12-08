@@ -118,6 +118,7 @@ pub const SRC_MATCH_CAPACITY: usize = rs_thread_platform::radio::SRC_MATCH_CAPAC
 /// generic of [`Mac`](super::Mac)).
 pub const CSL_CHILD_LEN: usize = 8;
 
-/// Capacity of each of the two Enhanced-ACK probing tables (initiators this
-/// device reports to as subject, subjects it tracks as initiator).
+/// Default capacity of each of the two Enhanced-ACK probing tables
+/// (initiators this device reports to as subject, subjects it tracks as
+/// initiator; const generics `PSUB` / `PINI` of [`Mac`](super::Mac)).
 pub const ENH_ACK_PROBING_LEN: usize = 8;

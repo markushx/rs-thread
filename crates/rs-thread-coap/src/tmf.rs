@@ -285,7 +285,16 @@ impl<const REQ: usize, const RES: usize, const CACHE: usize, const MSG: usize>
         &mut self.ep
     }
 
-    /// Serve requests for `uri` (`RES` bounds the number).
+    /// Serve the URIs that `resolve` maps to a [`ResourceId`] without a
+    /// table slot (OT `Agent::HandleResource` matches its own URIs with a
+    /// `switch` on `UriFromPath`). [`register`](Self::register) then only
+    /// needs slots for the URIs outside this set.
+    pub fn set_builtin(&mut self, resolve: fn(&str) -> Option<ResourceId>) {
+        self.ep.set_builtin_resolver(resolve);
+    }
+
+    /// Serve requests for `uri` (`RES` bounds the number). [`Error::NoBufs`]
+    /// if the table is full, [`Error::Already`] if `uri` is registered.
     pub fn register(&mut self, uri: Uri) -> Result<()> {
         self.ep.add_resource(uri.path(), ResourceId(uri.id()))
     }

@@ -328,11 +328,17 @@ slots filled and five subtypes on the commissionable service it can approach the
 
 ## Crypto timing (measured, `cryptobench`)
 
-Software baseline and the ESP32-C6 hardware AES, measured 2026-12-02 with the
-`cryptobench` bins (`--features cryptobench`; `rs_thread_core::crypto::bench`,
-release builds with the examples' `opt-level = "s"`). Before timing, every
-backend passed the conformance suite (`rs_thread_core::crypto::conformance`:
-107 backend checks, 56 curve / EC-JPAKE checks).
+Two runs of the `cryptobench` bins (`--features cryptobench`;
+`rs_thread_core::crypto::bench`, release builds with the examples'
+`opt-level = "s"`; how to run: `docs/esp32c6-hardware.md`). Before timing,
+every backend passed the conformance suite
+(`rs_thread_core::crypto::conformance`: 107 backend checks, 56 curve /
+EC-JPAKE checks).
+
+**First run, 2026-12-02: software baseline and the first hardware AES.** The
+ESP32-C6 ran at esp-hal's default **80 MHz**, and `EspCrypto` had AES only
+(SHA and the rest software). The firmwares now run at 160 MHz, so use the
+second table for the C6.
 
 | Case | nRF52840 `SoftCrypto` (64 MHz, DWT) | ESP32-C6 `SoftCrypto` (80 MHz) | ESP32-C6 `EspCrypto` (hardware AES) |
 |---|---:|---:|---:|
@@ -348,9 +354,10 @@ backend passed the conformance suite (`rs_thread_core::crypto::conformance`:
 | EC-JPAKE round 1 (client write + server read) | 2.45 s | 1.30 s | 1.30 s (software) |
 | EC-JPAKE round 2 (server write + client read) | 1.23 s | 0.65 s | 0.65 s (software) |
 
-At 160 MHz with the hardware backends (2026-12-08, after the CPU clock change;
-`EspCrypto` with hardware AES, SHA-256 / HMAC and ECDSA verification on the ECC
-block; nRF52840 `NrfCrypto` with AES on the ECB peripheral through MPSL):
+**Second run, 2026-12-08: current hardware backends.** ESP32-C6 at
+**160 MHz** (`CpuClock::max()`; `EspCrypto` with hardware AES, SHA-256 / HMAC
+and ECDSA verification on the ECC block); nRF52840 `NrfCrypto` (AES on the ECB
+peripheral through MPSL, 64 MHz as before):
 
 | Case | ESP32-C6 `SoftCrypto` (160 MHz) | ESP32-C6 `EspCrypto` (160 MHz) | nRF52840 `NrfCrypto` (64 MHz) |
 |---|---:|---:|---:|
@@ -364,27 +371,32 @@ block; nRF52840 `NrfCrypto` with AES on the ECB peripheral through MPSL):
 | ECDSA verify | 88 ms | 21 ms (ECC block) | 334 ms (software) |
 | EC-JPAKE round 1 / round 2 | 653 / 328 ms | 651 / 327 ms (software) | 2.44 / 1.23 s (software) |
 
-The ESP32-C6 ECC block returns 2·P for the scalar 1 (every other scalar tested
-agrees with software); `rs_thread_esp::ecc::affine_mul_public` answers k = 1 in
-software, and `cryptobench` checks a valid signature with s = r (u2 = 1).
-
 Observations:
 
 - Every secured 802.15.4 frame the MAC handles in software costs one CCM*
-  (about 1.9 ms on the nRF52840, 1.2 ms on the C6 in software). On the nRF52840
-  the 802.15.4 driver secures transmitted frames itself; received frames and MLE
-  messages go through `SoftCrypto`.
-- The ESP32-C6 hardware AES block takes 25 µs although the AES peripheral itself
-  needs about 1 µs: `EspAes128` writes the key and takes a critical section for
-  every block. Keeping the key loaded (or using DMA mode for CCM* / CMAC runs)
-  should cut most of it.
-- `EspAes128::encrypt_block` leaves the block unchanged when `EspCrypto::init`
-  has not been called. It must fail loudly instead (panic or a software fallback),
-  since a silent no-op returns plaintext as ciphertext.
-- The ESP32-C6 runs at 80 MHz: `esp_hal::Config::default()` (used by
-  `cryptobench`, `esp32c6-leader` and `esp32c6-light`) selects
-  `CpuClock::_80MHz`. At `CpuClock::max()` (160 MHz) every software case should
-  take about half the time, before any hardware acceleration.
+  (about 1.9 ms on the nRF52840, 1.2 ms on the C6 at 80 MHz, 0.6 ms at
+  160 MHz). On the nRF52840 the 802.15.4 driver secures transmitted frames
+  itself; received frames and MLE messages go through the AES backend
+  (`NrfCrypto`: ECB through MPSL).
+- The ESP32-C6 hardware AES block takes 15 µs at 160 MHz (25 µs at 80 MHz)
+  although the peripheral itself needs about 1 µs: `EspAes128` writes the key
+  and takes a critical section for every block. esp-hal 1.2 does not expose the
+  registers needed to keep a key loaded, and its DMA mode costs more than it
+  saves for the 1 to 8 blocks of a frame.
+- `EspAes128` is a software AES when `EspCrypto::init` was not called before the
+  handle was created; it never returns the block unchanged.
+- 160 MHz (`CpuClock::max()`, now set in `cryptobench`, `esp32c6-leader` and
+  `esp32c6-light`; esp-hal's default is 80 MHz) halves every software case of
+  the first table (P-256 158 ms to 79 ms).
+- The ECC block only helps verification (88 ms to 21 ms): it has no
+  constant-time mode, so signing, EC-JPAKE and PASE / CASE keys stay in
+  software (open decision, PLAN Phase 18). It returns 2·P for the scalar 1;
+  `rs_thread_esp::ecc::affine_mul_public` answers k = 1 in software, and
+  `cryptobench` checks a valid signature with s = r (u2 = 1).
+- Image size, text, before to after the ECC / ECDSA step: ESP32-C6 `cryptobench`
+  719382 to 737174 B, leader 838312 to 838442 B, light 1599900 to 1600110 B;
+  RAM +8 to +24 B (ECC driver slot and counters). nRF52840 `NrfCrypto`: leader
+  `node` 344500 to 342000 B, `cryptobench` 164048 to 184988 B (both backends).
 - P-256 dominates commissioning: a Thread Joiner's EC-JPAKE handshake is about
   3.7 s of curve arithmetic on the nRF52840 (2 s on the C6). Matter PASE / CASE
   use rs-matter's own RustCrypto P-256, which has the same cost per multiplication.
@@ -419,3 +431,23 @@ timestamps. "Total" runs from Bluetooth on to "Commissioning complete". Medians:
 - Flash / RAM of the light firmwares: ESP32-C6 hardware build 1,335,044 B vs
   software 1,336,890 B (−1.8 KB), RAM +24 B; nRF52840 899,152 B vs 899,044 B
   (+108 B), RAM unchanged.
+
+## RAM reductions: MPL buffers and DNS results
+
+Measured on 2026-12-08 (`cargo build --release`, `llvm-size`, data + bss):
+
+| Item | Before | After |
+|------|--------|-------|
+| MPL buffered messages (`config::MPL_BUFS`, FTD) | 4 slots, about 5.2 kB of buffers (`Mpl<35, 4>` 5.4 kB) | 2 slots, about 2.6 kB |
+| DNS result queue, `size_of` | `Deque<(QueryId, DnsOutcome), 2>` 4744 B (`DnsOutcome` 2352 B) | `ResultStore<768>` 784 B |
+| `nrf52840-leader` `node` RAM | 69808 B (data 3248, bss 66560) | 67200 B (bss 63952): -2608 B |
+| `nrf52840-light` RAM | 191680 B (data 7400, bss 184280) | 189072 B (bss 181672): -2608 B |
+
+The firmwares do not enable `dns-client`, so their saving is the MPL change
+alone; the DNS queue saving (about 3.9 kB) applies to builds with the
+`dns-client` feature (host, border router, CLI). Behaviour: a third fresh
+multicast inside the retransmission window is forwarded once and not
+buffered (OpenThread does the same when its message pool is exhausted); the
+DNS queue drops the oldest results when a new one does not fit and reports
+`DnsError::NoBufs` for a result larger than 768 B. See
+`RSTHREAD-OPENTHREAD-DIFFERENCES.md`.

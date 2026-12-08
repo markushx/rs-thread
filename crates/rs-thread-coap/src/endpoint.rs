@@ -349,6 +349,9 @@ pub struct Endpoint<
     params: TxParams,
     next_mid: u16,
     resources: [Option<(&'static str, ResourceId)>; RES],
+    /// Resources matched in code instead of the table (OT `Tmf::Agent`
+    /// resolves its own URIs with a `switch`).
+    builtin: Option<fn(&str) -> Option<ResourceId>>,
     pending: [Option<Pending>; REQ],
     cache: [Option<Cached>; CACHE],
     pool: BufPool<POOL, POOL_BUF_SIZE>,
@@ -369,6 +372,7 @@ impl<const REQ: usize, const RES: usize, const CACHE: usize, const MSG: usize, c
             params,
             next_mid: first_message_id,
             resources: [None; RES],
+            builtin: None,
             pending: [const { None }; REQ],
             cache: [const { None }; CACHE],
             pool: BufPool::new(),
@@ -379,6 +383,23 @@ impl<const REQ: usize, const RES: usize, const CACHE: usize, const MSG: usize, c
     /// Transmission parameters.
     pub const fn params(&self) -> &TxParams {
         &self.params
+    }
+
+    /// Resolve Uri-Paths that are not in the resource table with `f`, so
+    /// the application's own resources need no table slot. The table is
+    /// searched first.
+    pub fn set_builtin_resolver(&mut self, f: fn(&str) -> Option<ResourceId>) {
+        self.builtin = Some(f);
+    }
+
+    /// Free slots of the resource table.
+    pub fn free_resources(&self) -> usize {
+        self.resources.iter().filter(|s| s.is_none()).count()
+    }
+
+    /// Whether `path` is in the resource table.
+    pub fn has_resource(&self, path: &str) -> bool {
+        self.resources.iter().flatten().any(|(p, _)| *p == path)
     }
 
     /// Register a resource by Uri-Path (`"a/aq"`; at most
@@ -861,7 +882,8 @@ impl<const REQ: usize, const RES: usize, const CACHE: usize, const MSG: usize, c
             .iter()
             .flatten()
             .find(|(p, _)| *p == path)
-            .map(|(_, id)| *id);
+            .map(|(_, id)| *id)
+            .or_else(|| self.builtin.and_then(|f| f(path)));
         match found {
             Some(resource) => {
                 let ctx = RequestCtx::from_msg(info, &msg);

@@ -1,3 +1,5 @@
+#![cfg(feature = "ftd")]
+
 mod common;
 
 use core::cell::Cell;
