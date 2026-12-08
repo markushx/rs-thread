@@ -9,6 +9,21 @@
 //!   `CryptoRng` entropy source.
 //! - `EspFlash` / `Flash`: async `NorFlash` windows onto the flash shared
 //!   through `esp-storage`, for the `rs-thread-flash` settings log.
+//! - `EspCrypto` / `EspP256` (feature `ecdsa`), `matter::EspMatterCrypto`
+//!   (feature `matter`): crypto backends for the Thread stack and rs-matter on
+//!   the AES, SHA and ECC accelerators.
+//!
+//! # Hardware crypto
+//!
+//! AES-128 (and CCM* / CMAC / AES-CCM on top) and SHA-256 (and HMAC) run on
+//! the accelerators, shared between the Thread and rs-matter tasks. The ECC
+//! accelerator has no constant-time mode on the ESP32-C6, so it only gets
+//! public operands: the two point multiplications of an ECDSA
+//! **verification** (`ecdsa_verify`, `ecc`) and an extra on-curve check of
+//! received EC-JPAKE points. Everything with a secret scalar (ECDSA signing,
+//! key derivation, EC-JPAKE, ECDH, PASE / CASE ephemeral keys) stays on
+//! constant-time software (RustCrypto `p256`). `ecdsa_verify` is plain Rust
+//! with an injectable multiplier and is tested on the host.
 //!
 //! # Target
 //!
@@ -63,17 +78,24 @@
 mod clock;
 #[cfg(all(target_arch = "riscv32", feature = "ecdsa"))]
 pub mod crypto;
+#[cfg(all(target_arch = "riscv32", feature = "ecdsa"))]
+pub mod ecc;
+#[cfg(feature = "ecdsa")]
+pub mod ecdsa_verify;
 #[cfg(target_arch = "riscv32")]
 mod flash;
+#[cfg(all(target_arch = "riscv32", feature = "matter"))]
+pub mod matter;
 #[cfg(target_arch = "riscv32")]
 mod radio;
+pub mod sha_shared;
 
 #[cfg(target_arch = "riscv32")]
 pub use clock::{EmbassyAlarm, EmbassyClock};
 #[cfg(all(target_arch = "riscv32", feature = "ecdsa"))]
 pub use crypto::EspP256;
 #[cfg(all(target_arch = "riscv32", feature = "ecdsa"))]
-pub use crypto::{EspAes128, EspCrypto};
+pub use crypto::{EspAes128, EspCrypto, EspHmacSha256, EspSha256};
 #[cfg(target_arch = "riscv32")]
 pub use flash::{EspFlash, Flash};
 #[cfg(target_arch = "riscv32")]

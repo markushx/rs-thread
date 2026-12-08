@@ -348,6 +348,26 @@ backend passed the conformance suite (`rs_thread_core::crypto::conformance`:
 | EC-JPAKE round 1 (client write + server read) | 2.45 s | 1.30 s | 1.30 s (software) |
 | EC-JPAKE round 2 (server write + client read) | 1.23 s | 0.65 s | 0.65 s (software) |
 
+At 160 MHz with the hardware backends (2026-12-08, after the CPU clock change;
+`EspCrypto` with hardware AES, SHA-256 / HMAC and ECDSA verification on the ECC
+block; nRF52840 `NrfCrypto` with AES on the ECB peripheral through MPSL):
+
+| Case | ESP32-C6 `SoftCrypto` (160 MHz) | ESP32-C6 `EspCrypto` (160 MHz) | nRF52840 `NrfCrypto` (64 MHz) |
+|---|---:|---:|---:|
+| AES-128 block | 31 µs | 15 µs | 19 µs |
+| CCM*, 127-byte frame, MIC-32 | 594 µs | 321 µs | 551 µs |
+| SHA-256, 1 KiB | 486 µs | 181 µs | 0.90 ms (software) |
+| HMAC-SHA256, 1 KiB | 582 µs | 298 µs | 1.11 ms (software) |
+| AES-CMAC, 1 KiB | 2.07 ms | 1.03 ms | 1.61 ms |
+| P-256 `mul_base` / `mul` | 79 ms | 79 ms (software) | 298 ms (software) |
+| ECDSA sign | 167 ms | 167 ms (software) | 618 ms (software) |
+| ECDSA verify | 88 ms | 21 ms (ECC block) | 334 ms (software) |
+| EC-JPAKE round 1 / round 2 | 653 / 328 ms | 651 / 327 ms (software) | 2.44 / 1.23 s (software) |
+
+The ESP32-C6 ECC block returns 2·P for the scalar 1 (every other scalar tested
+agrees with software); `rs_thread_esp::ecc::affine_mul_public` answers k = 1 in
+software, and `cryptobench` checks a valid signature with s = r (u2 = 1).
+
 Observations:
 
 - Every secured 802.15.4 frame the MAC handles in software costs one CCM*
@@ -370,3 +390,15 @@ Observations:
   use rs-matter's own RustCrypto P-256, which has the same cost per multiplication.
 - PASE / CASE durations of a BLE commissioning run are not measured yet (the
   border router's RCP was not attached for this run).
+- ESP32-C6 ECC accelerator (expected, not measured yet): it has no
+  constant-time mode, so only ECDSA **verification** uses it (`u1·G` and
+  `u2·Q`, public scalars, as two hardware multiplications; inversion, mod-n
+  arithmetic and the point addition in software), in `EspCrypto` (SRP server
+  SIG(0)) and in `EspMatterCrypto` (certificate chains, CASE Sigma2 / Sigma3).
+  The `ecdsa-verify` line of the `esp-hw` run should drop from the software
+  time (two multiplications' worth) to a few milliseconds plus the scalar
+  inversion. Signing, EC-JPAKE and PASE / CASE ephemeral keys keep the
+  software times above; received EC-JPAKE points get an extra hardware curve
+  check (a small cost). Flash: `cryptobench` +17.8 kB text (mostly the new
+  checks), the light +0.2 kB, the leader +0.1 kB; RAM +8 to +24 bytes (the
+  ECC driver slot and counters).

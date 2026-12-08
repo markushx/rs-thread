@@ -8,12 +8,30 @@
 
 use embassy_executor::Spawner;
 use esp_hal::{
+    clock::CpuClock,
     gpio::{Input, InputConfig, Pull},
     rng::Rng,
     timer::timg::TimerGroup,
     uart::Uart,
 };
 use rs_thread_esp::{EspFlash, EspRadio, EspRng};
+
+/// The crypto backend of the Thread stack: the hardware accelerators with the
+/// `hw-crypto` feature (default), `SoftCrypto` without it.
+#[cfg(feature = "hw-crypto")]
+pub type Crypto = rs_thread_esp::EspCrypto;
+/// The crypto backend of the Thread stack: the hardware accelerators with the
+/// `hw-crypto` feature (default), `SoftCrypto` without it.
+#[cfg(not(feature = "hw-crypto"))]
+pub type Crypto = rs_thread_core::crypto::soft::SoftCrypto;
+
+/// The [`Crypto`] value to pass to `Instance::init`. With `hw-crypto`, [`init`]
+/// has handed the AES and SHA peripherals to it before the instance exists.
+#[cfg(feature = "hw-crypto")]
+pub const CRYPTO: Crypto = rs_thread_esp::EspCrypto;
+/// The [`Crypto`] value to pass to `Instance::init`.
+#[cfg(not(feature = "hw-crypto"))]
+pub const CRYPTO: Crypto = rs_thread_core::crypto::soft::SoftCrypto;
 
 /// GPIO pin for the boot / factory-reset button (active low, pulled up).
 /// GPIO9 is the standard BOOT button on both DevKitC-1 and NanoC6.
@@ -78,7 +96,16 @@ pub struct Board {
 ///
 /// Must be called once at the start of the `#[esp_rtos::main]` function.
 pub fn init(_spawner: &Spawner) -> Board {
-    let p = esp_hal::init(esp_hal::Config::default());
+    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    // Hardware AES and SHA for the Thread stack, before any hasher or cipher
+    // (the `Instance`) is created; earlier handles would run in software.
+    // The ECC block only verifies ECDSA signatures (public operands).
+    #[cfg(feature = "hw-crypto")]
+    rs_thread_esp::EspCrypto::init(
+        esp_hal::aes::Aes::new(p.AES),
+        esp_hal::sha::Sha::new(p.SHA),
+        esp_hal::ecc::Ecc::new(p.ECC, Default::default()),
+    );
     // esp-radio allocates its driver state on the heap.
     esp_alloc::heap_allocator!(size: 32 * 1024);
 
