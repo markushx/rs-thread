@@ -1103,11 +1103,36 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
 
     /// Serve extra TMF resources with `handler` (the request payload goes in,
     /// the response comes out). Replaces an earlier handler.
-    pub fn set_tmf_extension(&mut self, uris: &[crate::TmfUri], handler: crate::TmfExtension) {
+    ///
+    /// The URIs the node serves itself need no slot (and keep their own
+    /// handler); the others go into the
+    /// agent's table of `TMF_RESOURCES` entries (OT keeps extra resources in
+    /// a caller-owned list instead). A URI registered by an earlier call is
+    /// kept. [`Error::NoBufs`] if the table cannot hold the new URIs; then
+    /// nothing was registered and the earlier handler stays.
+    pub fn set_tmf_extension(
+        &mut self,
+        uris: &[crate::TmfUri],
+        handler: crate::TmfExtension,
+    ) -> Result<()> {
+        let mut new: heapless::Vec<crate::TmfUri, { crate::config::TMF_RESOURCES }> =
+            heapless::Vec::new();
         for u in uris {
-            let _ = self.agent.register(*u);
+            if !crate::tmf::is_builtin(*u)
+                && !new.contains(u)
+                && !self.agent.endpoint().has_resource(u.path())
+            {
+                new.push(*u).map_err(|_| Error::NoBufs)?;
+            }
+        }
+        if new.len() > self.agent.endpoint().free_resources() {
+            return Err(Error::NoBufs);
+        }
+        for u in new {
+            self.agent.register(u)?;
         }
         self.tmf_ext = Some(handler);
+        Ok(())
     }
 
     /// The local Network Data (what this device registers).

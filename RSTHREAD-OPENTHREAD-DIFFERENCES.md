@@ -654,7 +654,7 @@ The SRP server (OT `Srp::Server`) and the DNS-SD answers from the SRP registrati
 ### DUA, MLR and Backbone Router client in the `Instance` (`rs-thread-instance::bbr`)
 
 - The DAD counter is persisted under `DadInfo` as one byte (OT `DadInfo`), written whenever the manager changes it, read on `thread_start`.
-- Domain Unicast Addresses and external multicast groups are registered through the address registration of the Child Update Request (as OT) and, for the device itself and its children, with `/n/dr` and `/n/mr` to the Primary Backbone Router from the Network Data. There is no Backbone Router server role; `Instance::set_tmf_extension(uris, fn)` lets a layer on top serve extra TMF URIs (a plain function pointer, answer payload at most 64 bytes) and is how the simulator test plays the Backbone Router.
+- Domain Unicast Addresses and external multicast groups are registered through the address registration of the Child Update Request (as OT) and, for the device itself and its children, with `/n/dr` and `/n/mr` to the Primary Backbone Router from the Network Data. There is no Backbone Router server role; `Instance::set_tmf_extension(uris, fn)` lets a layer on top serve extra TMF URIs (a plain function pointer, answer payload at most 64 bytes). The node's own URIs are matched in code like OT's `Tmf::Agent::HandleResource` switch; only extension URIs use a fixed table (`TMF_RESOURCES`, 4 slots, where OT keeps a caller-owned linked list), and `set_tmf_extension` returns `NoBufs` when it is full.
 - `Instance::add_service` / `remove_service` expose the local Network Data services.
 
 ### CSL and link metrics glue in the `Instance`

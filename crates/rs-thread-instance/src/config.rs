@@ -52,8 +52,9 @@ pub const MLE_OUTBOX_BLOCKS: usize = 8;
 
 /// Pending requests of the TMF agent.
 pub const TMF_REQUESTS: usize = 4;
-/// Resource slots of the TMF agent.
-pub const TMF_RESOURCES: usize = 32;
+/// Resource slots of the TMF agent: only the URIs of
+/// `Instance::set_tmf_extension` (the node's own URIs are matched in code).
+pub const TMF_RESOURCES: usize = 4;
 /// Cached responses of the TMF agent.
 pub const TMF_CACHE: usize = 4;
 /// Largest TMF message: a Relay Receive / Transmit carries a whole DTLS

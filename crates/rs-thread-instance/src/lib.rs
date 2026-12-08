@@ -653,7 +653,7 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
             put(addr_of_mut!((*p).mle), || Mle::new(config.mle));
             put(addr_of_mut!((*p).agent), || {
                 let mut agent = TmfAgent::new(msg_seed);
-                tmf::register_uris(&mut agent);
+                agent.set_builtin(tmf::builtin_resource);
                 agent
             });
             put(addr_of_mut!((*p).sink), Outbox::default);
