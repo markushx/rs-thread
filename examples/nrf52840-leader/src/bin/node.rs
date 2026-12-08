@@ -53,9 +53,39 @@ static RES: StaticCell<Res> = StaticCell::new();
 /// feature the node leads itself and pings the realm-local all-routers
 /// multicast address (`ff03::2`); every router answers.
 #[cfg(not(feature = "leader"))]
-const PEER: Ipv6Addr = Ipv6Addr::new(0xfdde, 0xad00, 0xbeef, 0, 0, 0xff, 0xfe00, 0xfc00);
+const PEER: Ipv6Addr = leader_aloc(&nrf52840_leader::DATASET_TLVS);
 #[cfg(feature = "leader")]
 const PEER: Ipv6Addr = Ipv6Addr::new(0xff03, 0, 0, 0, 0, 0, 0, 2);
+
+/// The Leader ALOC `<mesh-local prefix>:0:ff:fe00:fc00` of a dataset (its
+/// Mesh-Local Prefix TLV, type 7, 8 bytes).
+#[cfg(not(feature = "leader"))]
+const fn leader_aloc(tlvs: &[u8]) -> Ipv6Addr {
+    let mut i = 0;
+    while i + 2 <= tlvs.len() {
+        let (ty, len) = (tlvs[i], tlvs[i + 1] as usize);
+        if ty == 7 && len == 8 && i + 2 + 8 <= tlvs.len() {
+            let p = i + 2;
+            return Ipv6Addr::new(
+                be16(tlvs, p),
+                be16(tlvs, p + 2),
+                be16(tlvs, p + 4),
+                be16(tlvs, p + 6),
+                0,
+                0xff,
+                0xfe00,
+                0xfc00,
+            );
+        }
+        i += 2 + len;
+    }
+    panic!("dataset has no Mesh-Local Prefix TLV");
+}
+
+#[cfg(not(feature = "leader"))]
+const fn be16(b: &[u8], i: usize) -> u16 {
+    ((b[i] as u16) << 8) | b[i + 1] as u16
+}
 const PING_PERIOD_SECS: u64 = 5;
 const STATUS_PERIOD_SECS: u64 = 10;
 const PING_PAYLOAD: usize = 32;
