@@ -30,7 +30,8 @@
 //!
 //! `ThreadCoexDriver` (Thread next to BLE commissioning) is implemented for
 //! [`ThreadCoexRunner`], which wraps a `ThreadRunner` and a
-//! [`GattPeripheral`] (for example [`crate::ble::TroubleBtpGattPeripheral`]).
+//! [`GattPeripheral`] (for example `ble::TroubleBtpGattPeripheral`, feature
+//! `ble-trouble`).
 //!
 //! The same runner also implements `ThreadDriver` and `GattDriver`, for
 //! non-concurrent commissioning (`MatterStack::run_thread_no_coex`): the
