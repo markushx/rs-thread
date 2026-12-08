@@ -34,3 +34,8 @@ docs/spec-map.md
 # Claude Code agent worktrees
 .claude/worktrees/
 __pycache__/
+
+# cargo-fuzz
+fuzz/corpus/
+fuzz/artifacts/
+fuzz/target/
