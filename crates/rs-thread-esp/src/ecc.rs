@@ -158,6 +158,12 @@ pub fn affine_mul_public(
     if !scalar_in_range(k) || decode_point(point).is_none() {
         return None;
     }
+    // The ESP32-C6 block returns 2·P for k = 1 (measured on hardware; every
+    // other scalar tested agrees with software). 1·P is the validated input
+    // point itself; both are public, so answering here leaks nothing.
+    if k[..COORD_LEN - 1].iter().all(|&b| b == 0) && k[COORD_LEN - 1] == 1 {
+        return Some(*point);
+    }
     let mut lease = Lease::take()?;
     let k_le = reversed(k);
     let px = reversed(&point[..COORD_LEN]);

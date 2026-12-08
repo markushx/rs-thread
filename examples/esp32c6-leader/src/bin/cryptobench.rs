@@ -219,18 +219,37 @@ fn ecc_check() -> bool {
         }
         // Scalars at the ends of the range.
         for k in [one, sub_be(&N, &one)] {
-            let agree = ecc::affine_mul_public(&pk, &k) == SoftPublicMul.mul_public(&pk, &k);
-            ok &= agree;
+            let hw = ecc::affine_mul_public(&pk, &k);
+            let sw = SoftPublicMul.mul_public(&pk, &k);
+            if hw != sw {
+                info!(
+                    "ecc check: edge scalar mul disagrees (k[31] = {}, hw {})",
+                    k[31],
+                    hw.is_some()
+                );
+                ok = false;
+            }
         }
         // Out of range: refused before the hardware.
-        ok &= ecc::affine_mul_public(&pk, &[0; 32]).is_none();
-        ok &= ecc::affine_mul_public(&pk, &N).is_none();
+        if ecc::affine_mul_public(&pk, &[0; 32]).is_some()
+            || ecc::affine_mul_public(&pk, &N).is_some()
+        {
+            info!("ecc check: scalar 0 or n not refused");
+            ok = false;
+        }
 
         // Curve check.
         let mut off = pk;
         off[63] ^= 1;
-        ok &= ecc::point_on_curve(&pk) == Some(true);
-        ok &= ecc::point_on_curve(&off) == Some(false);
+        let on = ecc::point_on_curve(&pk);
+        let on_off = ecc::point_on_curve(&off);
+        if on != Some(true) || on_off != Some(false) {
+            info!(
+                "ecc check: on-curve check: valid point {}, off-curve point {}",
+                on, on_off
+            );
+            ok = false;
+        }
 
         // Verification, hardware path vs. software, with the expected result.
         let digest: [u8; 32] = random_bytes(&rng);
@@ -253,7 +272,18 @@ fn ecc_check() -> bool {
             .unwrap_or(g);
         let zero_digest = [0u8; 32];
         let zero_sig = SoftCrypto.sign_digest(&key, &zero_digest).expect("sign");
-        let cases: [VerifyCase<'_>; 11] = [
+        // A valid signature with s = r, so u2 = r·s⁻¹ = 1 (the block returns
+        // 2·P for k = 1): k random, r = x(kG) mod n, e = r·(k - d) mod n.
+        let curve = SoftP256;
+        let kk = curve.scalar_reduce(&random_bytes(&rng));
+        let d = curve.scalar_reduce(&key.0);
+        let rx = curve.encode(&curve.mul_base(&kk)).expect("kG");
+        let r_bytes: [u8; 32] = rx[1..33].try_into().expect("x");
+        let r = curve.scalar_reduce(&r_bytes);
+        let u2_one_digest = curve.scalar_to_be(&curve.scalar_mul(&r, &curve.scalar_sub(&kk, &d)));
+        let r_be = curve.scalar_to_be(&r);
+        let cases: [VerifyCase<'_>; 12] = [
+            (&pk, &u2_one_digest, with(&r_be, &r_be), true),
             (&pk, &digest, sig, true),
             (&pk, &digest, with(&sig[..32], &sub_be(&N, &s)), true),
             (&pk, &zero_digest, zero_sig, true),
