@@ -38,7 +38,7 @@ use super::sub_mac::{
 use super::types::*;
 #[cfg(feature = "link-metrics")]
 use crate::frame::THREAD_IE_ENH_ACK_PROBING;
-#[cfg(feature = "csl")]
+#[cfg(feature = "link-metrics")]
 use crate::frame::VendorIe;
 use crate::frame::{
     Address, Beacon, CslIe, FCS_LEN, Frame, FrameBuilder, FrameMut, FrameType, FrameVersion,
@@ -1887,10 +1887,7 @@ impl<
     }
 
     /// Validate an ACK (unsecuring an enhanced ACK); its Frame Pending bit.
-    #[cfg_attr(
-        not(any(feature = "csl", feature = "link-metrics")),
-        allow(unused_variables)
-    )]
+    #[cfg_attr(not(feature = "csl"), allow(unused_variables))]
     fn check_ack(
         &mut self,
         buf: &mut FrameBuf,

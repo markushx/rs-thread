@@ -57,6 +57,7 @@ where
         Ok(())
     }
 
+    #[cfg(feature = "csl")]
     /// `csl`, `csl channel|period|timeout [value]`, `csl accuracy|uncertainty`
     /// (the period is in microseconds, a multiple of 160 like OpenThread).
     pub(crate) fn csl(&mut self, a: &Args<'_>) -> R {

@@ -35,7 +35,7 @@ use crate::InstanceCrypto;
 
 #[cfg(feature = "border-router")]
 use crate::DnsSrpService;
-#[cfg(feature = "ping")]
+#[cfg(any(feature = "ping", feature = "border-router"))]
 use crate::Event;
 use crate::Instance;
 

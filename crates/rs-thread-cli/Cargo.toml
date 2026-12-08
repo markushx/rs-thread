@@ -14,7 +14,7 @@ categories.workspace = true
 readme = "../../README.md"
 
 [features]
-default = ["ftd", "bbr", "bbr-server", "border-router", "dataset", "scan", "ping", "tables", "netdata", "srp", "srp-server", "dns", "udp", "diag", "linkmetrics", "commissioning", "scan-servers"]
+default = ["ftd", "bbr", "bbr-server", "border-router", "dataset", "scan", "ping", "tables", "netdata", "srp", "srp-server", "dns", "udp", "diag", "linkmetrics", "commissioning", "scan-servers", "csl"]
 # Router-capable build (router table, router thresholds, leader weight).
 ftd = ["rs-thread-instance/ftd", "rs-thread-mle/ftd"]
 # The `dataset` command group.
@@ -22,7 +22,7 @@ dataset = []
 # `scan`, `scan energy`, `discover`.
 scan = []
 # `ping`.
-ping = []
+ping = ["rs-thread-instance/ping"]
 # `child`, `router`, `neighbor`, `counters`.
 tables = []
 # `netdata`, `prefix`, `route`.
@@ -33,6 +33,8 @@ srp = ["rs-thread-instance/srp-client"]
 srp-server = ["srp", "ftd", "rs-thread-instance/srp-server"]
 # `dns` (the DNS client of the instance).
 dns = ["rs-thread-instance/dns-client"]
+# `csl` (Thread 1.2 Coordinated Sampled Listening parameters).
+csl = ["rs-thread-instance/csl"]
 # `udp`.
 udp = []
 # `networkdiagnostic`.
@@ -53,13 +55,13 @@ joiner = ["rs-thread-instance/joiner"]
 # requests (also on the MTD build).
 scan-servers = ["rs-thread-instance/scan-servers"]
 # Host binary `rs-thread-cli-sim`: simulated nodes behind OT-style prompts.
-sim = ["sim-mtd", "bbr-server", "rs-thread-sim/ftd", "ftd", "commissioning", "srp-server"]
+sim = ["sim-mtd", "csl", "bbr-server", "rs-thread-sim/ftd", "ftd", "commissioning", "srp-server"]
 # The `[THCI]` commissioning trace lines of OpenThread's reference device
 # build on the CLI output (read by the thread-cert scripts).
 cert-log = ["dep:log", "rs-thread-meshcop/cert-log"]
 # Host binary `rs-thread-cli-vt-mtd`: a minimal thread device (no router, no
 # commissioner, no Border Agent) on the virtual-time simulation platform.
-sim-mtd = ["dep:rs-thread-sim", "bbr", "dataset", "scan", "ping", "tables", "netdata", "srp", "dns", "udp", "diag", "linkmetrics", "joiner", "scan-servers", "cert-log", "ip6-fragmentation", "history", "factory-diag", "rs-thread-instance/srp-services-12"]
+sim-mtd = ["dep:rs-thread-sim", "csl", "bbr", "dataset", "scan", "ping", "tables", "netdata", "srp", "dns", "udp", "diag", "linkmetrics", "joiner", "scan-servers", "cert-log", "ip6-fragmentation", "history", "factory-diag", "rs-thread-instance/srp-services-12"]
 # `diag` (OT factory diagnostics: bookkeeping only, no raw frames).
 factory-diag = []
 # `history` (OT History Tracker: netinfo, rx, tx, rxtx); RAM cost.

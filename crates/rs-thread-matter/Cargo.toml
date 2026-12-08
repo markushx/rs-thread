@@ -55,6 +55,9 @@ log = { workspace = true, optional = true }
 
 [dev-dependencies]
 rs-thread-sim = { workspace = true, features = ["testing", "ftd", "csl"] }
+# The simulator's `csl` enables it in the MAC, so the facade must handle the
+# CSL radio actions too.
+rs-thread-embassy = { path = "../rs-thread-embassy", version = "0.1.0", default-features = false, features = ["csl"] }
 # `std` (alloc, no `os`: the test harness brings its own embassy-time driver)
 # and the RustCrypto backend for the Matter side of the tests.
 rs-matter = { workspace = true, features = ["std", "rustcrypto"] }

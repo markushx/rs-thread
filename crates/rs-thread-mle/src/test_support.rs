@@ -69,6 +69,7 @@ pub struct StoredDatasets {
 }
 
 /// Link Metrics results seen by a [`TestEnv`].
+#[cfg(feature = "link-metrics")]
 #[derive(Default)]
 pub struct LinkMetricsSeen {
     pub reports: std::vec::Vec<(
@@ -122,6 +123,7 @@ pub struct TestEnv {
     pub solicit_fails: bool,
     pub dataset_bridge: Option<std::boxed::Box<dyn DatasetBridge>>,
     pub stored: StoredDatasets,
+    #[cfg(feature = "link-metrics")]
     pub lm: LinkMetricsSeen,
     pub alternate_short: Option<Rloc16>,
     pub active_ts: Option<Timestamp>,
@@ -178,6 +180,7 @@ impl TestEnv {
             solicit_fails: false,
             dataset_bridge: None,
             stored: StoredDatasets::default(),
+            #[cfg(feature = "link-metrics")]
             lm: LinkMetricsSeen::default(),
             alternate_short: None,
             active_ts: None,
@@ -322,6 +325,7 @@ impl MleEnv for TestEnv {
     ) {
         self.discovery_responses.push((*info, tlvs.to_vec()));
     }
+    #[cfg(feature = "link-metrics")]
     fn link_metrics_report(
         &mut self,
         _from: &Ipv6Addr,
@@ -330,6 +334,7 @@ impl MleEnv for TestEnv {
     ) {
         self.lm.reports.push((values.copied(), status));
     }
+    #[cfg(feature = "link-metrics")]
     fn link_metrics_management_response(
         &mut self,
         _from: &Ipv6Addr,
@@ -337,6 +342,7 @@ impl MleEnv for TestEnv {
     ) {
         self.lm.management.push(status);
     }
+    #[cfg(feature = "link-metrics")]
     fn enh_ack_probing_report(
         &mut self,
         _rloc16: Rloc16,
@@ -345,6 +351,7 @@ impl MleEnv for TestEnv {
     ) {
         self.lm.enh_ack.push(*values);
     }
+    #[cfg(feature = "link-metrics")]
     fn configure_enh_ack_probing(
         &mut self,
         flags: rs_thread_mac::mac::LinkMetricsFlags,
@@ -376,20 +383,25 @@ impl MleEnv for TestEnv {
         self.attach_polling = Some(parent_ext);
         self.restore_poll_rloc = Some(parent_rloc16);
     }
+    #[cfg(feature = "csl")]
     fn set_csl(&mut self, period: u16, channel: u8, parent: Option<(ExtAddress, Rloc16)>) {
         self.csl = parent
             .filter(|_| period != 0)
             .map(|(e, r)| (period, channel, e, r));
     }
+    #[cfg(feature = "csl")]
     fn set_csl_parent_accuracy(&mut self, accuracy: crate::tlv::CslClockAccuracy) {
         self.csl_accuracy = Some(accuracy);
     }
+    #[cfg(feature = "csl")]
     fn csl_clock_accuracy(&self) -> Option<crate::tlv::CslClockAccuracy> {
         self.csl_radio
     }
+    #[cfg(feature = "csl")]
     fn csl_child_update(&mut self, ext: &ExtAddress, rloc16: Rloc16, channel: u8) {
         let _ = self.csl_tracked.push((*ext, rloc16, channel));
     }
+    #[cfg(feature = "csl")]
     fn csl_child_desync(&mut self, ext: &ExtAddress, rloc16: Rloc16) {
         let _ = self.csl_desyncs.push((*ext, rloc16));
     }
