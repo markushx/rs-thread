@@ -13,7 +13,7 @@ publish = false
 # under trouble-host. An unprovisioned light (nothing stored, no
 # RSTHREAD_DATASET) advertises and waits for its Thread network over BLE.
 # `--no-default-features` builds the Thread-only light.
-default = ["ble", "log-rtt", "hw-crypto"]
+default = ["ble", "ble-non-concurrent", "log-rtt", "hw-crypto"]
 # Hardware AES-128, SHA-256, HMAC-SHA256 and ECDSA verification (ECC block)
 # under the Thread stack and rs-matter (see esp32c6-leader). `--no-default-features --features ble,log-rtt` builds the
 # software variant.
@@ -23,6 +23,16 @@ hw-crypto = ["esp32c6-leader/hw-crypto", "rs-thread-esp/instance", "rs-thread-es
 # esp-radio's `coex` feature (Wi-Fi coexistence) cannot be combined with
 # `ieee802154`; BLE and 802.15.4 are arbitrated by PTI only.
 ble = ["rs-thread-matter/ble-trouble", "esp-radio/ble", "dep:bt-hci", "dep:embedded-io"]
+# Non-concurrent BLE commissioning (`SupportsConcurrentConnection = false`,
+# rs-matter-stack `run_thread_no_coex`): BLE runs alone until the commissioner
+# has sent `ConnectNetwork`, then the BLE controller is reset (the connection
+# dropped; the controller itself stays up, see `ble.rs`) and Thread runs; the
+# commissioner finishes (CASE, CommissioningComplete) over Thread. On by
+# default, as on the nRF52840 light: with BLE kept up next to Thread the
+# shared radio can lose the border router's Address Query for the light and
+# the first CASE Sigma1 with it. The commissioner cannot re-arm the fail-safe
+# over BLE for a CASE retry. Build without it for concurrent commissioning.
+ble-non-concurrent = ["ble"]
 
 # Test aid: factory reset on every start, as if BOOT button were held.
 test-factory-reset = []

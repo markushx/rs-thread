@@ -4,7 +4,10 @@
 //! With the `ble` feature (default) an unprovisioned light (nothing stored,
 //! no `RSTHREAD_DATASET`) advertises the Matter BLE service (esp-radio BLE
 //! controller under trouble-host, see `ble.rs`); after commissioning BLE stops
-//! and Thread carries the traffic.
+//! and Thread carries the traffic. By default (`ble-non-concurrent`) it is
+//! commissioned non-concurrently (`run_thread_no_coex`: BLE until
+//! `ConnectNetwork`, then Thread alone); without that feature concurrently
+//! (`run_thread`: BLE next to Thread until CommissioningComplete).
 //! Without a stored dataset and without BLE (`--no-default-features`) the
 //! node forms a Thread network with the preset dataset from the leader
 //! firmware (channel 15, PAN ID 0x1234, name "rs-thread").
@@ -406,7 +409,15 @@ async fn main(_spawner: Spawner) {
         EspRng::new(hw_rng),
     );
 
-    #[cfg(feature = "ble")]
+    #[cfg(all(feature = "ble", feature = "ble-non-concurrent"))]
+    let fut = stack.run_thread_no_coex(
+        ble::NonConcurrent(ThreadCoexRunner::new(runner, gatt)),
+        &crypto,
+        data_model(stack.matter(), rand, &on_off_handler),
+        kv,
+        (),
+    );
+    #[cfg(all(feature = "ble", not(feature = "ble-non-concurrent")))]
     let fut = stack.run_thread(
         ThreadCoexRunner::new(runner, gatt),
         &crypto,
