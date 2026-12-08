@@ -4,7 +4,11 @@
 //! light (nothing stored, no `RSTHREAD_DATASET`) keeps Thread off, advertises
 //! the Matter BLE service and is commissioned with `chip-tool pairing
 //! ble-thread` (BTP over the Nordic SoftDevice Controller and trouble-host,
-//! `ble.rs`; `run_thread` with `ThreadCoexRunner`), after which BLE stops.
+//! `ble.rs`; `ThreadCoexRunner`), after which BLE stops. By default
+//! (`ble-non-concurrent`) it is commissioned non-concurrently
+//! (`run_thread_no_coex`: BLE until `ConnectNetwork`, then Thread alone);
+//! without that feature concurrently (`run_thread`: BLE next to Thread until
+//! CommissioningComplete).
 //! Without a stored dataset and without BLE (`--no-default-features`) the node
 //! forms a Thread network with a preset dataset (channel 15, PAN ID 0x1234,
 //! network name "rs-thread", as the leader firmware); with a build-time
@@ -440,13 +444,23 @@ async fn main(spawner: Spawner) {
             BTP_CTX.uninit().init_with(TroubleBtpGattContext::init()),
             rand,
         );
-        stack.run_thread(
+        #[cfg(not(feature = "ble-non-concurrent"))]
+        let run = stack.run_thread(
             ThreadCoexRunner::new(runner, gatt),
             &crypto,
             data_model(stack.matter(), rand, &on_off_handler),
             kv,
             (),
-        )
+        );
+        #[cfg(feature = "ble-non-concurrent")]
+        let run = stack.run_thread_no_coex(
+            ThreadCoexRunner::new(runner, gatt),
+            &crypto,
+            data_model(stack.matter(), rand, &on_off_handler),
+            kv,
+            (),
+        );
+        run
     };
     #[cfg(not(feature = "ble"))]
     let fut = stack.run_thread_oper(

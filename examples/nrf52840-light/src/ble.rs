@@ -120,8 +120,11 @@ where
             .build(p, &mut rng, self.mpsl, &mut *self.mem)
             .map_err(sdc_err)?;
         info!("BLE: controller up");
-        let mut peripheral =
-            TroubleBtpGattPeripheral::new(controller, Some(self.rand), self.context);
+        let peripheral = TroubleBtpGattPeripheral::new(controller, Some(self.rand), self.context);
+        #[cfg(feature = "ble-conn-params")]
+        let peripheral =
+            peripheral.with_conn_params(rs_thread_matter::ble::nrf_connect_conn_params());
+        let mut peripheral = peripheral;
         let r = peripheral.run(btp, service_name, service_adv).await;
         info!("BLE: controller down");
         r

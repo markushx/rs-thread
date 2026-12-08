@@ -14,13 +14,29 @@ publish = false
 # next to the 802.15.4 driver on MPSL. An unprovisioned light (nothing stored,
 # no build-time dataset) advertises and waits for its Thread network over BLE.
 # `--no-default-features` builds the Thread-only light (as before).
-default = ["ble", "hw-crypto"]
+default = ["ble", "ble-non-concurrent", "hw-crypto"]
 ble = [
     "nrf52840-leader/ble",
     "rs-thread-matter/ble-trouble",
     "dep:nrf-sdc",
     "dep:rand_core09",
 ]
+# Non-concurrent BLE commissioning (`SupportsConcurrentConnection = false`,
+# rs-matter-stack `run_thread_no_coex`): BLE runs alone until the commissioner
+# has sent `ConnectNetwork`, then BLE stops and Thread runs; the commissioner
+# finishes (CASE, CommissioningComplete) over Thread. BLE then takes no radio
+# time from 802.15.4 during CASE, but the commissioner cannot re-arm the
+# fail-safe over BLE for a CASE retry. On by default: with concurrent
+# commissioning (BLE up next to Thread until CommissioningComplete, the Matter
+# SDK's default on nRF Connect) BLE connection events cut 802.15.4 receptions
+# short, the border router's Address Query for the light is lost and the
+# first Sigma1 with it (3 of 4 runs; 0 of 4 non-concurrent, see PLAN.md).
+# Build with `--no-default-features --features ble,hw-crypto` for concurrent.
+ble-non-concurrent = ["ble"]
+# Ask the commissioner for the BLE connection parameters of a Matter device
+# built with the nRF Connect SDK (45 ms interval, latency 0, 5 s timeout, one
+# second after connecting) instead of keeping the central's choice.
+ble-conn-params = ["ble"]
 # AES-128 of the Thread stack on the ECB peripheral (shared with the 802.15.4
 # driver and the SoftDevice Controller through MPSL); software without it.
 hw-crypto = ["nrf52840-leader/hw-crypto"]

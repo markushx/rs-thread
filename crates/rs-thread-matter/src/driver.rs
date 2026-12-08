@@ -30,8 +30,20 @@
 //!
 //! `ThreadCoexDriver` (Thread next to BLE commissioning) is implemented for
 //! [`ThreadCoexRunner`], which wraps a `ThreadRunner` and a
-//! [`GattPeripheral`]. The BLE stack itself comes from elsewhere (for example
-//! `rs-matter-embassy`); this crate has no BLE.
+//! [`GattPeripheral`] (for example `ble::TroubleBtpGattPeripheral`, feature
+//! `ble-trouble`).
+//!
+//! The same runner also implements `ThreadDriver` and `GattDriver`, for
+//! non-concurrent commissioning (`MatterStack::run_thread_no_coex`): the
+//! device reports `SupportsConcurrentConnection = false`, runs BLE alone
+//! until the commissioner has sent `ConnectNetwork`, then stops BLE and runs
+//! Thread, and the commissioner finishes over CASE on Thread. As in the
+//! Matter SDK's non-concurrent mode, BLE then no longer takes radio time from
+//! 802.15.4 during the CASE handshake (on the nRF52840 a BLE connection kept
+//! open after the Thread attach cuts receptions short, so the Address Query
+//! for the device's address can be lost and the first Sigma1 with it), at the
+//! cost that the commissioner cannot re-arm the fail-safe over BLE for a CASE
+//! retry and cannot read a failed attach over BLE.
 
 use core::convert::Infallible;
 
@@ -42,7 +54,9 @@ use rs_matter::dm::clusters::icd_mgmt::Icd;
 use rs_matter::dm::persist::KvBlobStoreAccess;
 use rs_matter::error::Error;
 use rs_matter::stack::ble::GattPeripheral;
-use rs_matter::stack::wireless::{ThreadCoexDriver, ThreadCoexTask, ThreadDriver, ThreadTask};
+use rs_matter::stack::wireless::{
+    GattDriver, GattTask, ThreadCoexDriver, ThreadCoexTask, ThreadDriver, ThreadTask,
+};
 use rs_thread_embassy::RsThread;
 use rs_thread_instance::InstanceCrypto;
 use rs_thread_platform::{Alarm, Clock, Radio, SettingsStore};
@@ -309,5 +323,55 @@ where
         };
         let _ = t.persist.flush();
         r
+    }
+}
+
+/// Non-concurrent commissioning, Thread phase: the Thread side alone.
+impl<'a, M, K, S, C, R, Rd, A, Kv, G, const N: usize> ThreadDriver
+    for ThreadCoexRunner<'a, M, K, S, C, R, Rd, A, Kv, G, N>
+where
+    M: RawMutex,
+    K: Clock,
+    S: SettingsStore,
+    C: InstanceCrypto,
+    R: Rng + CryptoRng,
+    Rd: Radio,
+    A: Alarm,
+    Kv: KvBlobStoreAccess,
+    G: GattPeripheral,
+{
+    type NetCtl<'t>
+        = &'t ThreadNetCtl<'a, M, K, S, C, R>
+    where
+        Self: 't;
+
+    async fn run<T>(&mut self, task: T) -> Result<(), Error>
+    where
+        T: ThreadTask,
+    {
+        ThreadDriver::run(&mut self.thread, task).await
+    }
+}
+
+/// Non-concurrent commissioning, BLE phase: the BLE peripheral alone, the
+/// Thread node is not run (its radio stays idle).
+impl<'a, M, K, S, C, R, Rd, A, Kv, G, const N: usize> GattDriver
+    for ThreadCoexRunner<'a, M, K, S, C, R, Rd, A, Kv, G, N>
+where
+    M: RawMutex,
+    K: Clock,
+    S: SettingsStore,
+    C: InstanceCrypto,
+    R: Rng + CryptoRng,
+    Rd: Radio,
+    A: Alarm,
+    Kv: KvBlobStoreAccess,
+    G: GattPeripheral,
+{
+    async fn run<T>(&mut self, mut task: T) -> Result<(), Error>
+    where
+        T: GattTask,
+    {
+        task.run(&mut self.gatt).await
     }
 }
