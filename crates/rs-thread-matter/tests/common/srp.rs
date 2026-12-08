@@ -31,6 +31,10 @@ pub struct Registered {
     /// Host name (first label) that the server holds for another key: an
     /// update for it is answered with YXDOMAIN.
     pub conflict_host: Option<String>,
+    /// Service instance name (first label) that the server holds for another
+    /// key: an update with it is answered with YXDOMAIN, as for a host name
+    /// conflict (the server cannot tell the client which name conflicts).
+    pub conflict_service: Option<String>,
     /// Updates answered with YXDOMAIN.
     pub conflicts: usize,
     pub queries: usize,
@@ -56,15 +60,21 @@ fn handle_update(msg: &[u8], reg: &mut Registered) -> Vec<u8> {
     let (mut p, h) = Parser::new(msg).unwrap();
     let _ = p.question().unwrap();
     reg.updates += 1;
-    if let Some(conflict) = reg.conflict_host.clone() {
+    let conflict_host = reg.conflict_host.clone();
+    let conflict_service = reg.conflict_service.clone();
+    if conflict_host.is_some() || conflict_service.is_some() {
         let (mut q, _) = Parser::new(msg).unwrap();
         let _ = q.question().unwrap();
         for _ in 0..h.ns {
             let r = q.record().unwrap();
-            if r.rtype == rtype::AAAA
-                && dotted(&r.name)
-                    .to_ascii_uppercase()
-                    .starts_with(&format!("{}.", conflict.to_ascii_uppercase()))
+            let name = dotted(&r.name).to_ascii_uppercase();
+            let hit = |c: &Option<String>| {
+                c.as_ref().is_some_and(|c| {
+                    c.is_empty() || name.starts_with(&format!("{}.", c.to_ascii_uppercase()))
+                })
+            };
+            if (r.rtype == rtype::AAAA && hit(&conflict_host))
+                || (r.rtype == rtype::SRV && hit(&conflict_service))
             {
                 reg.conflicts += 1;
                 let mut buf = [0u8; 32];
