@@ -14,6 +14,7 @@ use rs_thread_matter::netctl::ThreadNetCtl;
 
 #[test]
 fn scan_finds_the_leader_and_connect_joins_it() {
+    let _serial = serial();
     let clks = [clock(), clock()];
     let air = Air::new(2);
     let pend = [Cell::new(None), Cell::new(None)];
@@ -125,6 +126,7 @@ fn scan_finds_the_leader_and_connect_joins_it() {
 
 #[test]
 fn connect_to_a_missing_network_times_out() {
+    let _serial = serial();
     let clks = [clock(), clock()];
     let air = Air::new(2);
     let pend = [Cell::new(None), Cell::new(None)];
@@ -185,6 +187,7 @@ fn connect_to_a_missing_network_times_out() {
 /// attaching) waits for the attach instead of restarting Thread.
 #[test]
 fn connect_to_the_running_dataset_does_not_restart_thread() {
+    let _serial = serial();
     let clks = [clock(), clock()];
     let air = Air::new(2);
     let pend = [Cell::new(None), Cell::new(None)];
@@ -224,6 +227,7 @@ fn connect_to_the_running_dataset_does_not_restart_thread() {
 /// next `connect` finds the node attached.
 #[test]
 fn connect_timeout_with_the_running_dataset_keeps_attaching() {
+    let _serial = serial();
     let clks = [clock(), clock()];
     let air = Air::new(2);
     let pend = [Cell::new(None), Cell::new(None)];

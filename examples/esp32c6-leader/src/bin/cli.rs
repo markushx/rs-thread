@@ -14,8 +14,7 @@ use embassy_executor::Spawner;
 use esp_backtrace as _;
 
 esp_bootloader_esp_idf::esp_app_desc!();
-use esp32c6_leader::{Board, ext_address, flash};
-use rs_thread_core::crypto::soft::SoftCrypto;
+use esp32c6_leader::{Board, CRYPTO, Crypto, ext_address, flash};
 use rs_thread_embassy::{Resources, RsThread};
 use rs_thread_esp::{EmbassyAlarm, EmbassyClock};
 use rs_thread_instance::Instance;
@@ -28,7 +27,7 @@ type Res = Resources<
     embassy_sync::blocking_mutex::raw::NoopRawMutex,
     EmbassyClock,
     RamSettings<4096>,
-    SoftCrypto,
+    Crypto,
     rs_thread_esp::EspRng,
 >;
 static RES: StaticCell<Res> = StaticCell::new();
@@ -54,7 +53,7 @@ async fn main(spawner: Spawner) {
     let ext = ext_address();
     let config = rs_thread_instance::Config::router(ext, caps);
     let res: &'static Res = Resources::init(RES.uninit(), EmbassyClock, |slot| {
-        Instance::init(slot, config, RamSettings::<4096>::new(), SoftCrypto, rng);
+        Instance::init(slot, config, RamSettings::<4096>::new(), CRYPTO, rng);
     });
     let ot = RsThread::new(res);
 
