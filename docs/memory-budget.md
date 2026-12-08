@@ -370,3 +370,23 @@ Observations:
   use rs-matter's own RustCrypto P-256, which has the same cost per multiplication.
 - PASE / CASE durations of a BLE commissioning run are not measured yet (the
   border router's RCP was not attached for this run).
+
+## RAM reductions: MPL buffers and DNS results
+
+Measured on 2026-12-08 (`cargo build --release`, `llvm-size`, data + bss):
+
+| Item | Before | After |
+|------|--------|-------|
+| MPL buffered messages (`config::MPL_BUFS`, FTD) | 4 slots, about 5.2 kB of buffers (`Mpl<35, 4>` 5.4 kB) | 2 slots, about 2.6 kB |
+| DNS result queue, `size_of` | `Deque<(QueryId, DnsOutcome), 2>` 4744 B (`DnsOutcome` 2352 B) | `ResultStore<768>` 784 B |
+| `nrf52840-leader` `node` RAM | 69808 B (data 3248, bss 66560) | 67200 B (bss 63952): -2608 B |
+| `nrf52840-light` RAM | 191680 B (data 7400, bss 184280) | 189072 B (bss 181672): -2608 B |
+
+The firmwares do not enable `dns-client`, so their saving is the MPL change
+alone; the DNS queue saving (about 3.9 kB) applies to builds with the
+`dns-client` feature (host, border router, CLI). Behaviour: a third fresh
+multicast inside the retransmission window is forwarded once and not
+buffered (OpenThread does the same when its message pool is exhausted); the
+DNS queue drops the oldest results when a new one does not fit and reports
+`DnsError::NoBufs` for a result larger than 768 B. See
+`RSTHREAD-OPENTHREAD-DIFFERENCES.md`.
