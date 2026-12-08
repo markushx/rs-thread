@@ -68,8 +68,8 @@ factory-diag = []
 history = ["rs-thread-instance/history-tracker"]
 # IPv6 fragmentation and reassembly (UDP payloads up to 1952 bytes); RAM cost.
 ip6-fragmentation = ["rs-thread-instance/ip6-fragmentation", "rs-thread-net/ip6-fragmentation"]
-defmt = ["dep:defmt", "rs-thread-core/defmt"]
-log = ["dep:log", "rs-thread-core/log"]
+defmt = ["dep:defmt", "rs-thread-core/defmt", "rs-thread-platform/defmt", "rs-thread-instance/defmt", "rs-thread-mle/defmt", "rs-thread-mesh/defmt", "rs-thread-meshcop/defmt", "rs-thread-dns/defmt", "rs-thread-net/defmt"]
+log = ["dep:log", "rs-thread-core/log", "rs-thread-platform/log", "rs-thread-instance/log", "rs-thread-mle/log", "rs-thread-mesh/log", "rs-thread-meshcop/log", "rs-thread-dns/log", "rs-thread-net/log"]
 
 [dependencies]
 rs-thread-core = { workspace = true }
