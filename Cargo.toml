@@ -9,6 +9,8 @@ members = ["crates/*", "tools/openthread-sys", "examples/rsthread-br-posix"]
 # `examples/nrf52840-*` are standalone embedded workspaces; they are NOT
 # listed here and must be built with their own Cargo.toml.
 default-members = ["crates/*"]
+# `fuzz` is a standalone cargo-fuzz crate (nightly), see fuzz/README.md.
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"
