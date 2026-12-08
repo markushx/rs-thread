@@ -1,0 +1,67 @@
+# git-cliff configuration (https://git-cliff.org): generates CHANGELOG.md and
+# the GitHub release notes from the commit messages.
+#
+#   git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
+#
+# adds the section of the next release to CHANGELOG.md (see
+# docs/releasing.md); the release workflow publishes that section as the
+# GitHub release notes.
+#
+# Commits follow Conventional Commits (`feat(scope): ...`, `fix: ...`); the
+# older `<crate>: ...` style is grouped under "Changed". Merge commits and
+# messages in neither form are left out.
+
+[changelog]
+header = """
+# Changelog
+
+All notable changes to this project are documented in this file. The format
+is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
+project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All crates of the workspace share one version.
+
+The entries are generated with [git-cliff](https://git-cliff.org) from the
+commit messages (`cliff.toml`).\n
+"""
+body = """
+{% if version -%}
+## {{ version | trim_start_matches(pat="v") }} - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else -%}
+## Unreleased
+{% endif -%}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim | upper_first }}
+{% for commit in commits %}
+- {% if commit.scope %}**{{ commit.scope }}**: {% endif %}\
+{% if commit.breaking %}[**breaking**] {% endif %}\
+{{ commit.message | split(pat="\n") | first | upper_first | trim }}\
+{% endfor %}
+{% endfor %}\n
+"""
+trim = true
+postprocessors = []
+
+[git]
+conventional_commits = true
+filter_unconventional = false
+split_commits = false
+protect_breaking_commits = true
+filter_commits = true
+tag_pattern = "v[0-9].*"
+sort_commits = "oldest"
+commit_preprocessors = [
+  # Drop GitHub PR references from the summary line.
+  { pattern = '\s*\(#[0-9]+\)$', replace = "" },
+]
+# The groups are ordered by the HTML comment numbers (stripped in the output).
+commit_parsers = [
+  { message = "^Merge ", skip = true },
+  { message = "^Revert ", group = "<!-- 4 -->Reverted" },
+  { message = "^feat", group = "<!-- 0 -->Added" },
+  { message = "^fix", group = "<!-- 1 -->Fixed" },
+  { message = "^perf", group = "<!-- 2 -->Performance" },
+  { message = "^(refactor|style)", group = "<!-- 3 -->Changed" },
+  { message = "^(docs|test|tests|chore|ci|build)", skip = true },
+  { message = "^(rs-thread-)?(core|platform|flash|spinel|lowpan|mac|coap|net|dtls|dns|srp|mle|mesh|meshcop|netdata|instance|ncp|embassy|esp|nrf|sim|cli|matter|br|bbr|csl|trel|joiner|commissioner|mpl|openthread-sys|difftest)(\\(.*\\))?:", group = "<!-- 3 -->Changed" },
+  { message = ".*", skip = true },
+]

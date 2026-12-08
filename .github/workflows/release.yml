@@ -5,7 +5,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: read
+  contents: write   # GitHub release with the CHANGELOG.md notes
   id-token: write   # required for crates.io trusted publishing (OIDC)
 
 env:
@@ -18,11 +18,30 @@ jobs:
     runs-on: ubuntu-latest
     # crates.io trusted publishing: a trusted publisher can only be set up
     # for a crate that already exists, so the first release is published by
-    # hand with an API token (`cargo publish --workspace`); then register this
-    # repo + workflow as trusted publisher for every crate on crates.io.
+    # hand with an API token; then register this repo + workflow as trusted
+    # publisher for every crate on crates.io (docs/releasing.md).
     # https://doc.rust-lang.org/cargo/reference/publishing.html#trusted-publishing
     steps:
       - uses: actions/checkout@v7
+
+      # The tag's section of CHANGELOG.md (written with git-cliff before the
+      # tag, see docs/releasing.md) becomes the GitHub release notes. Fails
+      # before anything is published if the section is missing or undated,
+      # or if the workspace version does not match the tag.
+      - name: Release notes from CHANGELOG.md
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          grep -q "^version = \"$VERSION\"" Cargo.toml \
+            || { echo "::error::workspace version is not $VERSION"; exit 1; }
+          awk -v v="$VERSION" '
+            index($0, "## " v " - ") == 1 { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q "^## $VERSION - [0-9]" CHANGELOG.md \
+            || { echo "::error::CHANGELOG.md has no dated section for $VERSION"; exit 1; }
+          [ -s "$RUNNER_TEMP/notes.md" ] \
+            || { echo "::error::CHANGELOG.md section for $VERSION is empty"; exit 1; }
 
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -30,23 +49,35 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Obtain crates.io OIDC token
-        id: crates-token
+      # Crates whose version is already on crates.io (a release published by
+      # hand, like the first one, or a run that stopped half-way) are left
+      # out, so the job publishes the rest and still creates the release.
+      - name: Crates still to publish
+        id: pending
         run: |
-          TOKEN=$(curl --fail -sSfL \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=crates.io" \
-            | jq -r '.value')
-          echo "::add-mask::$TOKEN"
-          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+          tools/publish-pending.sh --list | tee "$RUNNER_TEMP/pending.txt"
+          echo "count=$(grep -c '^pending' "$RUNNER_TEMP/pending.txt" || true)" >> "$GITHUB_OUTPUT"
 
-      # `cargo publish --workspace` publishes every member that is not
-      # `publish = false`, in dependency order, and waits for each crate to
-      # appear in the index before publishing its dependents.
+      # Exchanges the GitHub OIDC token for a short-lived crates.io token.
+      - name: crates.io token (trusted publishing)
+        if: steps.pending.outputs.count != '0'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      # `cargo publish --workspace` (in tools/publish-pending.sh) publishes
+      # every member that is not `publish = false` and not yet on crates.io,
+      # in dependency order, and waits for each crate to appear in the index
+      # before publishing its dependents.
       # --no-verify skips the extra rebuild of each packaged crate; the full
       # build and tests already ran in CI before this tag was pushed (run
       # `cargo publish --workspace --dry-run` locally before tagging).
       - name: Publish the workspace
-        run: cargo publish --workspace --no-verify
+        if: steps.pending.outputs.count != '0'
+        run: tools/publish-pending.sh --no-verify
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates-token.outputs.token }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+      - name: GitHub release
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
