@@ -8,7 +8,7 @@ All crates of the workspace share one version.
 The entries are generated with [git-cliff](https://git-cliff.org) from the
 commit messages (`cliff.toml`).
 
-## 0.1.0 - Unreleased
+## 0.1.0 - 2026-12-08
 
 First release on crates.io: a pure Rust implementation of Thread 1.4.1 for
 embedded devices and simulation. Minimum supported Rust version 1.95.
