@@ -359,6 +359,7 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
     /// A data poll from a sleepy child: release its next frame.
     #[cfg(feature = "ftd")]
     #[cfg(feature = "csl")]
+    #[cfg_attr(not(feature = "link-metrics"), allow(unused_variables))]
     fn handle_poll(
         &mut self,
         now: Instant,
@@ -454,7 +455,7 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
     }
 
     /// Extended address of a neighbor known by short or extended address.
-    #[cfg(any(feature = "csl", feature = "link-metrics"))]
+    #[cfg(feature = "link-metrics")]
     fn neighbor_ext_opt(&self, a: Address) -> Option<rs_thread_core::types::ExtAddress> {
         match a {
             Address::Extended(e) => Some(e),

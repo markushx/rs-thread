@@ -298,6 +298,7 @@ where
             "partitionid" => self.partitionid(a),
             "childtimeout" => self.childtimeout(a),
             "pollperiod" => self.pollperiod(a),
+            #[cfg(feature = "csl")]
             "csl" => self.csl(a),
             "childsupervision" => self.childsupervision(a),
             "keysequence" => self.keysequence(a),
@@ -435,7 +436,7 @@ where
             Event::DetachedGracefully => self.detach_done(),
             #[cfg(feature = "netdata")]
             Event::AnycastLocated(r) => self.locate_done(*r),
-            #[cfg(feature = "ftd")]
+            #[cfg(all(feature = "ftd", feature = "dataset"))]
             Event::DatasetUpdateDone(r) => self.dataset_update_done(*r),
             _ => {}
         }

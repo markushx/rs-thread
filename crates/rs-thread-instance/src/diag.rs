@@ -412,7 +412,6 @@ pub(crate) fn build_answer<S, C: CryptoBackend, R>(
 
 impl<S: rs_thread_platform::SettingsStore, C: crate::InstanceCrypto, R> crate::Instance<S, C, R>
 where
-    C: rs_thread_core::crypto::ecdsa::EcdsaP256 + Clone,
     R: rand_core::Rng + rand_core::CryptoRng,
 {
     /// Ask `dst` for diagnostic TLVs with a Diagnostic Get request (OT

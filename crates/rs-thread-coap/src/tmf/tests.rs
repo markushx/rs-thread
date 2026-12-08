@@ -204,6 +204,35 @@ fn routing_and_unknown_uri() {
     );
 }
 
+fn builtin_active_get(path: &str) -> Option<crate::endpoint::ResourceId> {
+    Uri::from_path(path)
+        .filter(|u| *u == Uri::ActiveGet)
+        .map(|u| crate::endpoint::ResourceId(u.id()))
+}
+
+#[test]
+fn builtin_resolver_needs_no_table_slot() {
+    // No table entry for `c/ag`: it is answered through the resolver, the
+    // table (checked first) still serves its own URI, anything else is 4.04.
+    let mut a = A::new(1000);
+    a.set_builtin(builtin_active_get);
+    a.register(Uri::AddressQuery).unwrap();
+    let mut sink = Sink::default();
+    let mut h = H::default();
+    let m = meta(ML_A, ML_B, UDP_PORT, true);
+    for (mid, path) in [(1, "c/ag"), (2, "a/aq")] {
+        let req = request(Type::Non, mid, &[1], path, &[9]);
+        a.handle_dispatch(t(0), &mut sink, &Env, &m, &req, &mut h);
+    }
+    assert_eq!(h.seen[0].0, Uri::ActiveGet);
+    assert_eq!(h.seen[1].0, Uri::AddressQuery);
+    let req = request(Type::Con, 3, &[1], "a/an", &[]);
+    a.handle_dispatch(t(0), &mut sink, &Env, &m, &req, &mut h);
+    assert_eq!(h.seen.len(), 2);
+    let last = sink.sent.last().unwrap();
+    assert_eq!(Message::parse(&last.3).unwrap().code(), Code::NOT_FOUND);
+}
+
 #[test]
 fn filter_drops_non_tmf_and_insecure() {
     let mut a = agent();

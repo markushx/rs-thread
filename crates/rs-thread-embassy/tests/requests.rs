@@ -1,3 +1,9 @@
+#![cfg(all(
+    feature = "ping",
+    feature = "joiner",
+    feature = "srp-client",
+    feature = "dns-client"
+))]
 mod common;
 
 use core::cell::Cell;

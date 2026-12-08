@@ -3,7 +3,7 @@
 
 use heapless::Vec;
 use rand_core::{CryptoRng, Rng};
-use rs_thread_coap::endpoint::{Event as CoapEvent, Request};
+use rs_thread_coap::endpoint::{Event as CoapEvent, Request, ResourceId};
 use rs_thread_coap::message::Code;
 use rs_thread_coap::tmf::{Handler, Responder, TmfEnv, TmfRx};
 use rs_thread_coap::uri::Uri;
@@ -30,60 +30,63 @@ use rs_thread_platform::SettingsStore;
 
 use crate::InstanceCrypto;
 
+use crate::Instance;
 use crate::stack::{CHILDREN, Core};
 #[cfg(feature = "ftd")]
 use crate::stack::{NETDATA_LEN, SolicitCmd};
-use crate::{Instance, TmfAgent};
 
-/// The URIs this node serves.
-pub(crate) fn register_uris(agent: &mut TmfAgent) {
-    for u in [
-        Uri::AddressNotify,
-        Uri::AddressError,
-        Uri::AnycastLocate,
-        Uri::DuaRegistrationNotify,
-        Uri::DiagnosticGetRequest,
-        Uri::DiagnosticGetQuery,
-        Uri::DiagnosticReset,
-        Uri::DiagnosticGetAnswer,
-        Uri::ActiveGet,
-        Uri::PendingGet,
-        Uri::DatasetChanged,
-    ] {
-        let _ = agent.register(u);
-    }
-    #[cfg(feature = "scan-servers")]
-    for u in [Uri::EnergyScan, Uri::PanIdQuery, Uri::AnnounceBegin] {
-        let _ = agent.register(u);
-    }
-    #[cfg(feature = "commissioner")]
-    for u in [Uri::EnergyReport, Uri::PanIdConflict] {
-        let _ = agent.register(u);
-    }
-    // Relay of Joiner DTLS records: the Joiner Router takes `/c/tx`, the
-    // Commissioner / Border Agent `/c/rx`.
-    #[cfg(feature = "ftd")]
-    let _ = agent.register(Uri::RelayTx);
-    #[cfg(feature = "commissioner")]
-    let _ = agent.register(Uri::RelayRx);
-    // Leader / router side requests (OT: `OPENTHREAD_FTD` handlers).
-    #[cfg(feature = "ftd")]
-    for u in [
-        Uri::AddressSolicit,
-        Uri::AddressRelease,
-        Uri::AddressQuery,
-        Uri::ServerData,
-        Uri::ActiveSet,
-        Uri::PendingSet,
-        Uri::ActiveReplace,
+/// The URIs this node serves, matched in code (OT `Tmf::Agent::HandleResource`
+/// switches on `UriFromPath`); the agent's resource table holds only the
+/// URIs of [`Instance::set_tmf_extension`].
+pub(crate) fn is_builtin(uri: Uri) -> bool {
+    match uri {
+        Uri::AddressNotify
+        | Uri::AddressError
+        | Uri::AnycastLocate
+        | Uri::DuaRegistrationNotify
+        | Uri::DiagnosticGetRequest
+        | Uri::DiagnosticGetQuery
+        | Uri::DiagnosticReset
+        | Uri::DiagnosticGetAnswer
+        | Uri::ActiveGet
+        | Uri::PendingGet
+        | Uri::DatasetChanged => true,
+        #[cfg(feature = "scan-servers")]
+        Uri::EnergyScan | Uri::PanIdQuery | Uri::AnnounceBegin => true,
+        #[cfg(feature = "commissioner")]
+        Uri::EnergyReport | Uri::PanIdConflict => true,
+        // Relay of Joiner DTLS records: the Joiner Router takes `/c/tx`, the
+        // Commissioner / Border Agent `/c/rx`.
+        #[cfg(feature = "ftd")]
+        Uri::RelayTx => true,
+        #[cfg(feature = "commissioner")]
+        Uri::RelayRx => true,
+        // Leader / router side requests (OT: `OPENTHREAD_FTD` handlers).
+        #[cfg(feature = "ftd")]
+        Uri::AddressSolicit
+        | Uri::AddressRelease
+        | Uri::AddressQuery
+        | Uri::ServerData
+        | Uri::ActiveSet
+        | Uri::PendingSet
+        | Uri::ActiveReplace
         // The leader's commissioner session.
-        Uri::LeaderPetition,
-        Uri::LeaderKeepAlive,
-        Uri::CommissionerSet,
-        Uri::CommissionerGet,
-    ] {
-        let _ = agent.register(u);
+        | Uri::LeaderPetition
+        | Uri::LeaderKeepAlive
+        | Uri::CommissionerSet
+        | Uri::CommissionerGet => true,
+        // The Backbone Router role (answered while it is enabled).
+        #[cfg(feature = "bbr-server")]
+        Uri::DuaRegistrationRequest | Uri::Mlr => true,
+        _ => false,
     }
+}
+
+/// [`is_builtin`] as the agent's resolver.
+pub(crate) fn builtin_resource(path: &str) -> Option<ResourceId> {
+    Uri::from_path(path)
+        .filter(|u| is_builtin(*u))
+        .map(|u| ResourceId(u.id()))
 }
 
 struct MlTmfEnv(Prefix64);

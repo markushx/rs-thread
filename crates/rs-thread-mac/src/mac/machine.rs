@@ -38,7 +38,7 @@ use super::sub_mac::{
 use super::types::*;
 #[cfg(feature = "link-metrics")]
 use crate::frame::THREAD_IE_ENH_ACK_PROBING;
-#[cfg(feature = "csl")]
+#[cfg(feature = "link-metrics")]
 use crate::frame::VendorIe;
 use crate::frame::{
     Address, Beacon, CslIe, FCS_LEN, Frame, FrameBuilder, FrameMut, FrameType, FrameVersion,
@@ -229,6 +229,8 @@ pub struct Mac<
     const POLLQ: usize = POLL_REQUEST_QUEUE_LEN,
     const NBQ: usize = NEIGHBOR_MAP_LEN,
     const CSLQ: usize = CSL_CHILD_LEN,
+    const PSUB: usize = ENH_ACK_PROBING_LEN,
+    const PINI: usize = ENH_ACK_PROBING_LEN,
 > {
     caps: RadioCaps,
     needs: SoftMacNeeds,
@@ -282,9 +284,9 @@ pub struct Mac<
     #[cfg(feature = "csl")]
     csl_dirty: bool,
     #[cfg(feature = "link-metrics")]
-    probe_subject: ProbeTable<ENH_ACK_PROBING_LEN>,
+    probe_subject: ProbeTable<PSUB>,
     #[cfg(feature = "link-metrics")]
-    probe_initiator: ProbeTable<ENH_ACK_PROBING_LEN>,
+    probe_initiator: ProbeTable<PINI>,
     /// SFD time for the frame the next `start_frame` creates (CSL tx).
     #[cfg(feature = "csl")]
     next_tx_timed: Option<u64>,
@@ -299,7 +301,9 @@ impl<
     const POLLQ: usize,
     const NBQ: usize,
     const CSLQ: usize,
-> core::fmt::Debug for Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ>
+    const PSUB: usize,
+    const PINI: usize,
+> core::fmt::Debug for Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ, PSUB, PINI>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Mac")
@@ -356,7 +360,9 @@ impl<
     const POLLQ: usize,
     const NBQ: usize,
     const CSLQ: usize,
-> Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ>
+    const PSUB: usize,
+    const PINI: usize,
+> Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ, PSUB, PINI>
 {
     /// A MAC with explicit queue capacities (const generics: direct
     /// transmit queue `TXQ`, indirect queue `IND`, upward events `EVQ`,
@@ -1887,10 +1893,7 @@ impl<
     }
 
     /// Validate an ACK (unsecuring an enhanced ACK); its Frame Pending bit.
-    #[cfg_attr(
-        not(any(feature = "csl", feature = "link-metrics")),
-        allow(unused_variables)
-    )]
+    #[cfg_attr(not(feature = "csl"), allow(unused_variables))]
     fn check_ack(
         &mut self,
         buf: &mut FrameBuf,

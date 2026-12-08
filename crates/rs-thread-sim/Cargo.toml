@@ -44,7 +44,7 @@ rs-thread-mac = { workspace = true }
 rs-thread-instance = { workspace = true }
 rand_core = { workspace = true }
 heapless = { workspace = true }
-rs-thread-embassy = { workspace = true, optional = true }
+rs-thread-embassy = { path = "../rs-thread-embassy", version = "0.1.0", default-features = false, optional = true }
 embassy-sync = { workspace = true, optional = true }
 embassy-time-driver = { workspace = true, optional = true }
 embassy-time-queue-utils = { workspace = true, optional = true }

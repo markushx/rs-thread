@@ -319,6 +319,40 @@ impl Display for Ip6 {
     }
 }
 
+/// `[key=hex, key, ...]` as OT prints TXT data.
+pub(crate) fn output_txt<W: Write>(o: &mut W, txt: &[u8]) {
+    use rs_thread_dns::rdata::TxtIter;
+    out!(o, "[");
+    let mut first = true;
+    for e in TxtIter::new(txt) {
+        let Ok(e) = e else { break };
+        if !first {
+            out!(o, ", ");
+        }
+        first = false;
+        // A key longer than the recommended maximum (9) is not parsed as a
+        // key: the whole entry is printed in hex.
+        if e.key.len() > 9 {
+            out!(o, "[");
+            hex(o, e.key);
+            if let Some(v) = e.value {
+                out!(o, "3d");
+                hex(o, v);
+            }
+            out!(o, "]");
+            continue;
+        }
+        for &c in e.key {
+            out!(o, "{}", c as char);
+        }
+        if let Some(v) = e.value {
+            out!(o, "=");
+            hex(o, v);
+        }
+    }
+    out!(o, "]");
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;

@@ -52,6 +52,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo doc --no-deps --workspace --exclude openthread-sys
 
+  # Each crate on its own with its feature subsets (host crates only; the
+  # firmware CLI bins need extra toolchains and run with `--embedded` locally).
+  features:
+    name: Per-crate features
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95"
+      - uses: Swatinem/rust-cache@v2
+      - run: tools/check-features.sh
+
   embedded:
     name: Embedded (${{ matrix.alias }})
     runs-on: ubuntu-latest

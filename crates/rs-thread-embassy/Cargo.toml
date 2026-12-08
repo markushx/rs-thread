@@ -54,7 +54,7 @@ log = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Enables the `edge-nal` feature for the tests (feature unification).
-rs-thread-embassy = { path = ".", features = ["edge-nal"] }
+rs-thread-embassy = { path = ".", default-features = false, features = ["edge-nal"] }
 rs-thread-sim = { workspace = true, features = ["testing", "ftd"] }
 rs-thread-dns = { workspace = true, features = ["srp-client", "dns-client"] }
 

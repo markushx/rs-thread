@@ -1,4 +1,4 @@
-#![cfg(feature = "edge-nal")]
+#![cfg(all(feature = "edge-nal", feature = "ftd"))]
 
 mod common;
 

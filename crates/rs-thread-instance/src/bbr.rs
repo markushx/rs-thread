@@ -660,10 +660,6 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
     /// Enable or disable the Backbone Router role (`bbr enable`).
     pub fn bbr_set_enabled(&mut self, enable: bool) {
         self.bbrg.server.seed(&mut self.prng);
-        if enable && !self.bbrg.server.is_enabled() {
-            let _ = self.agent.register(crate::TmfUri::DuaRegistrationRequest);
-            let _ = self.agent.register(crate::TmfUri::Mlr);
-        }
         let a = {
             let ctx = BbrContext {
                 attached: self.mle.role().is_attached(),

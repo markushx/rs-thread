@@ -550,11 +550,13 @@ fn restored_child_is_asked_and_becomes_valid() {
 
 // ---------------------------------------------------------------- CSL parent side
 
+#[cfg(feature = "csl")]
 const RADIO_ACC: crate::tlv::CslClockAccuracy = crate::tlv::CslClockAccuracy {
     accuracy_ppm: 20,
     uncertainty_10us: 5,
 };
 
+#[cfg(feature = "csl")]
 /// A CSL capable (Thread 1.2+) sleepy child attached to a router whose radio
 /// reports `RADIO_ACC`.
 fn csl_child() -> (Mle<4>, TestEnv, FakeChild, Instant) {
@@ -578,6 +580,7 @@ fn csl_child() -> (Mle<4>, TestEnv, FakeChild, Instant) {
     (p, penv, c, t)
 }
 
+#[cfg(feature = "csl")]
 fn csl_update(c: &mut FakeChild, penv: &TestEnv, timeout: u32, channel: u16) -> Out {
     c.msg(ll(&penv.ext), Command::ChildUpdateRequest, |w| {
         w.mode(SLEEPY)?;
@@ -590,6 +593,7 @@ fn csl_update(c: &mut FakeChild, penv: &TestEnv, timeout: u32, channel: u16) -> 
 }
 
 #[test]
+#[cfg(feature = "csl")]
 fn csl_child_update_stores_parameters_and_answers_with_accuracy() {
     let (mut p, mut penv, mut c, t) = csl_child();
     // Not synchronized yet: the CSL TLVs are ignored (OT) and no accuracy.
@@ -619,6 +623,7 @@ fn csl_child_update_stores_parameters_and_answers_with_accuracy() {
 }
 
 #[test]
+#[cfg(feature = "csl")]
 fn csl_synchronization_expires_after_the_csl_timeout() {
     let (mut p, mut penv, mut c, t) = csl_child();
     p.child_csl_synchronized(Rloc16(0x0401), t);
@@ -645,6 +650,7 @@ fn csl_synchronization_expires_after_the_csl_timeout() {
 }
 
 #[test]
+#[cfg(feature = "csl")]
 fn csl_child_going_rx_on_is_desynchronized() {
     let (mut p, mut penv, mut c, t) = csl_child();
     p.child_csl_synchronized(Rloc16(0x0401), t);

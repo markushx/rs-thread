@@ -39,6 +39,7 @@ log = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Test-only: independent CCM implementation for differential/reference vectors.
+rs-thread-platform = { workspace = true, features = ["testing"] }
 aes = { workspace = true }
 ccm = { workspace = true }
 
