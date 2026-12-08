@@ -99,6 +99,12 @@ async fn main(spawner: Spawner) {
         button1,
         ..
     } = nrf52840_leader::init(&spawner);
+    // Why the chip (re)started: POWER.RESETREAS (bit 0 reset pin, 1 watchdog,
+    // 2 soft reset, 3 CPU lockup, 16.. wake-ups; 0 = power-on). The bits
+    // accumulate until written back, so clear them for the next boot.
+    let reset_reason = embassy_nrf::pac::POWER.resetreas().read();
+    embassy_nrf::pac::POWER.resetreas().write_value(reset_reason);
+    info!("reset reason: RESETREAS {:#x}", reset_reason.0);
     nrf52840_leader::flash::check();
     if nrf52840_leader::flash::factory_reset_requested(&button1).await {
         info!("factory reset: erasing the settings");
