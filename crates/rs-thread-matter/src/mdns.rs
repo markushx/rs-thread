@@ -87,6 +87,9 @@ const FAILURE_POLL_MS: u64 = 5000;
 /// factory reset) is answered within a round trip, so each name variant
 /// costs about this long.
 const REGISTERING_POLL_MS: u64 = 500;
+/// How long a service the server holds for another key (a name conflict) is
+/// left out before it is tried again.
+const REJECTED_RETRY_MS: u64 = 60_000;
 /// TXT key / value pairs of one service.
 const MAX_TXT: usize = 16;
 
@@ -100,6 +103,13 @@ where
     registered: Vec<(MatterLocalService, ServiceId), MAX_SERVICES>,
     /// Host name suffix: 0 for the plain name, `-N` after N name conflicts.
     host_variant: u8,
+    /// Services the server refused with a name conflict although the host
+    /// was fine (the instance name is held for another key), with the time
+    /// in milliseconds when to try them again.
+    rejected: Vec<(MatterLocalService, u64), MAX_SERVICES>,
+    /// After a name conflict the services are registered one at a time, so
+    /// that a refused update tells which service conflicts.
+    cautious: bool,
 }
 
 impl<M: RawMutex, K, S, C: InstanceCrypto, R> core::fmt::Debug for SrpMdns<'_, M, K, S, C, R> {
@@ -124,6 +134,8 @@ where
             ot,
             registered: Vec::new(),
             host_variant: 0,
+            rejected: Vec::new(),
+            cautious: false,
         }
     }
 
@@ -167,14 +179,78 @@ where
             .map_err(map_err)
     }
 
-    /// React to a failed SRP update: a name conflict (the server holds the
-    /// host name for another key, e.g. from before a factory reset, for the
-    /// key lease of days) moves the host to the next name.
+    /// React to a failed SRP update.
+    ///
+    /// The SRP server answers a name conflict with YXDOMAIN for the host
+    /// name and for a service instance name alike (OpenThread
+    /// `Server::HasNameConflictsWith`, error `kErrorDuplicated`), and the
+    /// client reports `SrpError::NameConflict` for both. The host and the
+    /// services are told apart by what the update added:
+    ///
+    /// - nothing but the host (all services are registered already or
+    ///   none is wanted): the host name conflicts (the server holds it for
+    ///   another key, e.g. from before a factory reset, for the key lease
+    ///   of days); the host moves to the next name;
+    /// - the host is known to the server and exactly one service is new:
+    ///   that service conflicts; it is dropped and tried again later;
+    /// - otherwise the new services are taken out and registered one at a
+    ///   time once the host is registered.
     fn handle_failure(&mut self, mac: &[u8]) {
         let failure = self.ot.with(|i, _| i.srp_take_failure());
         if failure != Some(SrpError::NameConflict) {
             return;
         }
+        let (host_known, now_ms) = self
+            .ot
+            .with(|i, now| (!is_new(Some(i.srp_host_state())), now.as_millis()));
+        let new = self.new_services();
+        if new.is_empty() {
+            self.rename_host(mac);
+            return;
+        }
+        self.cautious = true;
+        let single = host_known && new.len() == 1;
+        // Highest index first: `swap_remove` keeps the lower ones.
+        for &idx in new.iter().rev() {
+            let (svc, id) = self.registered.swap_remove(idx);
+            let _ = self.ot.with(|i, now| i.srp_clear_service(id, now));
+            if single {
+                log_warn!("SRP: service name conflict, dropping {:?}", svc);
+                let _ = self
+                    .rejected
+                    .push((svc, now_ms.saturating_add(REJECTED_RETRY_MS)));
+            }
+        }
+    }
+
+    /// Indices of the registered entries the server has not accepted yet.
+    fn new_services(&self) -> Vec<usize, MAX_SERVICES> {
+        self.ot.with(|i, _| {
+            self.registered
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, id))| is_new(i.srp_service_state(*id)))
+                .map(|(idx, _)| idx)
+                .collect()
+        })
+    }
+
+    /// Does the server still have to accept the host or a service?
+    fn update_outstanding(&self) -> bool {
+        self.ot.with(|i, _| {
+            is_new(Some(i.srp_host_state()))
+                || self
+                    .registered
+                    .iter()
+                    .any(|(_, id)| is_new(i.srp_service_state(*id)))
+        })
+    }
+
+    fn host_known(&self) -> bool {
+        self.ot.with(|i, _| !is_new(Some(i.srp_host_state())))
+    }
+
+    fn rename_host(&mut self, mac: &[u8]) {
         self.host_variant = self.host_variant.wrapping_add(1);
         let Ok(host) = self.host_name(mac) else {
             return;
@@ -210,9 +286,22 @@ where
                 let _ = self.ot.with(|inst, now| inst.srp_remove_service(id, now));
             }
         }
+        self.rejected.retain(|(s, _)| wanted.contains(s));
+        let now_ms = self.ot.with(|_, now| now.as_millis());
         for svc in &wanted {
             if self.registered.iter().any(|(s, _)| s == svc) {
                 continue;
+            }
+            if let Some(pos) = self.rejected.iter().position(|(s, _)| s == svc) {
+                if now_ms < self.rejected[pos].1 {
+                    continue;
+                }
+                self.rejected.swap_remove(pos);
+            }
+            if self.cautious && (self.update_outstanding() || !self.host_known()) {
+                // One service at a time, once the host is known to the
+                // server.
+                break;
             }
             let id = match self.add_service(matter, svc) {
                 Ok(id) => id,
@@ -226,6 +315,15 @@ where
                 let _ = self.ot.with(|inst, now| inst.srp_remove_service(id, now));
                 log_warn!("SRP: no slot for {:?}", svc);
             }
+        }
+        if self.cautious
+            && self.rejected.is_empty()
+            && !self.update_outstanding()
+            && wanted
+                .iter()
+                .all(|w| self.registered.iter().any(|(s, _)| s == w))
+        {
+            self.cautious = false;
         }
         Ok(pending)
     }
@@ -263,6 +361,13 @@ where
             let _ = self.ot.with(|inst, now| inst.srp_remove_service(id, now));
         }
     }
+}
+
+/// Is the item not accepted by the server yet (its update is not answered
+/// or was refused)?
+fn is_new(state: Option<rs_thread_instance::ItemState>) -> bool {
+    use rs_thread_instance::ItemState::{Adding, ToAdd};
+    matches!(state, Some(ToAdd | Adding))
 }
 
 /// Removes the registered services when the `run` future ends or is
@@ -397,7 +502,7 @@ where
                     let w = pending_wait;
                     pending_wait = (pending_wait * 2).min(PENDING_RETRY_MAX_MS);
                     w
-                } else if registered {
+                } else if registered && !guard.0.update_outstanding() {
                     FAILURE_POLL_MS
                 } else {
                     REGISTERING_POLL_MS
