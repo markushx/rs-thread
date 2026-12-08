@@ -3,8 +3,7 @@ name = "rs-thread-matter"
 description = "rs-matter integration for the rs-thread Thread stack (Matter over Thread)"
 version.workspace = true
 edition.workspace = true
-# rs-matter needs 1.92 (the workspace MSRV is 1.85).
-rust-version = "1.92"
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -12,6 +11,11 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
+
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["ble-trouble", "dns-client", "ftd", "log"]
+targets = ["x86_64-unknown-linux-gnu"]
 
 [features]
 default = ["ftd", "dns-client"]

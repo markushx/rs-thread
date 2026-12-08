@@ -90,7 +90,7 @@ jobs:
       - run: cargo ${{ matrix.alias }}
       - name: Embedded with defmt + ecjpake
         run: |
-          DEFMT=$(ls crates | grep -vE 'rs-thread-sim|rs-thread-rcp-sim|rs-thread-difftest|rs-thread-br' | sed 's|$|/defmt|' | paste -sd, -)
+          DEFMT=$(ls crates | grep -vE 'rs-thread-sim|rs-thread-rcp-sim|rs-thread-difftest|rs-thread-br|rs-thread-embassy-tests' | sed 's|$|/defmt|' | paste -sd, -)
           cargo ${{ matrix.alias }} --features "$DEFMT,rs-thread-core/ecjpake"
 
   test:

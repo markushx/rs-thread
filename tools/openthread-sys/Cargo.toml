@@ -1,5 +1,9 @@
 [package]
 name = "openthread-sys"
+# Not published: the crates.io name `openthread-sys` has belonged to esp-rs
+# (github.com/esp-rs/openthread) since 0.2.0. This crate continues the
+# 0.1.x line as rs-thread's host-side interop / differential-test oracle.
+publish = false
 version = "0.1.4"
 authors = ["Markus Becker <markus@bec-ker.de>"]
 edition = "2018"

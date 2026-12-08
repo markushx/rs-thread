@@ -193,6 +193,12 @@ where
                 });
                 Ok(())
             }
+            // Without this crate's `csl` the instance schedules no CSL, but
+            // another crate in the build can still enable `rs-thread-mac/csl`,
+            // which adds the CSL variants: nothing to do for them here.
+            #[cfg(not(feature = "csl"))]
+            #[allow(unreachable_patterns)]
+            _ => Ok(()),
         };
         if let Err(e) = res {
             rs_thread_core::warn!("embassy: radio command failed: {:?}", e.kind());

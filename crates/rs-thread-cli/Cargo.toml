@@ -1,6 +1,5 @@
 [package]
 name = "rs-thread-cli"
-publish = false
 description = "OpenThread-compatible CLI for the rs-thread Thread stack"
 version.workspace = true
 edition.workspace = true
@@ -12,6 +11,11 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
+
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["bbr", "bbr-server", "border-router", "cert-log", "commissioning", "csl", "dataset", "diag", "dns", "factory-diag", "ftd", "history", "ip6-fragmentation", "joiner", "linkmetrics", "log", "netdata", "ping", "scan", "scan-servers", "sim", "sim-mtd", "srp", "srp-server", "tables", "udp"]
+targets = ["x86_64-unknown-linux-gnu"]
 
 [features]
 default = ["ftd", "bbr", "bbr-server", "border-router", "dataset", "scan", "ping", "tables", "netdata", "srp", "srp-server", "dns", "udp", "diag", "linkmetrics", "commissioning", "scan-servers", "csl"]

@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["bbr", "bbr-server", "border-agent", "border-router", "commissioner", "csl", "dns-client", "ftd", "history-tracker", "host-interface", "ip6-fragmentation", "joiner", "link-metrics", "link-metrics-manager", "log", "ping", "scan-servers", "srp-client", "srp-server", "srp-services-12", "srp-services-8", "tcat", "trel"]
+targets = ["x86_64-unknown-linux-gnu"]
+
 [features]
 default = ["ftd", "joiner", "bbr", "bbr-server", "border-router", "commissioner", "border-agent", "scan-servers", "srp-client", "dns-client", "link-metrics", "csl", "ping"]
 ftd = ["rs-thread-mle/ftd", "rs-thread-mesh/ftd", "rs-thread-meshcop/ftd"]

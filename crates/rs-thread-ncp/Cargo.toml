@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["log", "radio-spinel", "std"]
+targets = ["x86_64-unknown-linux-gnu"]
+
 [features]
 defmt = ["dep:defmt", "rs-thread-core/defmt", "rs-thread-platform/defmt", "rs-thread-mac/defmt", "rs-thread-spinel/defmt", "heapless/defmt"]
 log = ["dep:log", "rs-thread-core/log", "rs-thread-platform/log", "rs-thread-mac/log"]

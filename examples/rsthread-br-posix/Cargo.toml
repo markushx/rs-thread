@@ -10,6 +10,12 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
+readme = "../../README.md"
+
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["rest"]
+targets = ["x86_64-unknown-linux-gnu"]
 
 [[bin]]
 name = "rsthread-br-posix"
@@ -25,8 +31,8 @@ rs-thread-embassy = { workspace = true, features = ["log"] }
 rs-thread-instance = { workspace = true, features = ["srp-server", "host-interface", "log"] }
 rs-thread-platform = { workspace = true }
 rs-thread-core = { workspace = true }
-rs-thread-br = { path = "../../crates/rs-thread-br" }
-rs-thread-ncp = { path = "../../crates/rs-thread-ncp", features = ["radio-spinel"] }
+rs-thread-br = { workspace = true }
+rs-thread-ncp = { workspace = true, features = ["radio-spinel"] }
 embassy-sync = { workspace = true }
 rand_core = { workspace = true }
 # OS entropy source for the instance RNG.
