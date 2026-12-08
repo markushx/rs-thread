@@ -18,6 +18,10 @@ use rs_thread_net::udp::SocketHandle;
 use crate::Event;
 #[cfg(any(feature = "srp-client", feature = "dns-client"))]
 use crate::MAX_UDP_PAYLOAD;
+#[cfg(feature = "dns-client")]
+use crate::config::DNS_RESULT_BYTES;
+#[cfg(feature = "dns-client")]
+use crate::dns_results::ResultStore;
 use crate::{Instance, InstanceCrypto};
 #[cfg(any(feature = "srp-client", feature = "dns-client"))]
 use core::net::Ipv6Addr;
@@ -203,7 +207,7 @@ pub(crate) struct DnsSrp {
     #[cfg(feature = "srp-client")]
     srp_failure: Option<SrpError>,
     #[cfg(feature = "dns-client")]
-    results: Deque<(QueryId, DnsOutcome), 2>,
+    results: ResultStore<DNS_RESULT_BYTES>,
     /// Results already announced with an event.
     #[cfg(feature = "dns-client")]
     notified: usize,
@@ -237,7 +241,7 @@ impl DnsSrp {
             #[cfg(feature = "srp-client")]
             srp_failure: None,
             #[cfg(feature = "dns-client")]
-            results: Deque::new(),
+            results: ResultStore::new(),
             #[cfg(feature = "dns-client")]
             notified: 0,
             #[cfg(feature = "srp-client")]
@@ -363,7 +367,7 @@ impl<S: SettingsStore> SrpContext for SrpCtx<'_, S> {
 #[cfg(feature = "dns-client")]
 struct DnsCtx<'a> {
     out: &'a mut DgramQueue,
-    results: &'a mut Deque<(QueryId, DnsOutcome), 2>,
+    results: &'a mut ResultStore<DNS_RESULT_BYTES>,
 }
 
 #[cfg(feature = "dns-client")]
@@ -412,10 +416,7 @@ impl DnsContext for DnsCtx<'_> {
                 DnsOutcome::Browse(v)
             }
         };
-        if self.results.is_full() {
-            let _ = self.results.pop_front();
-        }
-        let _ = self.results.push_back((id, o));
+        self.results.push(id, &o);
     }
 }
 
@@ -758,18 +759,7 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
     /// The result of query `id` if it has completed, leaving the results of
     /// other queries queued.
     pub fn dns_take_result_for(&mut self, id: QueryId) -> Option<DnsOutcome> {
-        let n = self.dnssrp.results.len();
-        let mut found = None;
-        for i in 0..n {
-            let Some((q, o)) = self.dnssrp.results.pop_front() else {
-                break;
-            };
-            if found.is_none() && q == id && i < self.dnssrp.notified {
-                found = Some(o);
-            } else {
-                let _ = self.dnssrp.results.push_back((q, o));
-            }
-        }
+        let found = self.dnssrp.results.take_for(id, self.dnssrp.notified);
         if found.is_some() {
             self.dnssrp.notified = self.dnssrp.notified.saturating_sub(1);
         }
@@ -819,12 +809,7 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         }
         #[cfg(feature = "dns-client")]
         while self.dnssrp.notified < self.dnssrp.results.len() {
-            let id = self
-                .dnssrp
-                .results
-                .iter()
-                .nth(self.dnssrp.notified)
-                .map(|(i, _)| *i);
+            let id = self.dnssrp.results.id_at(self.dnssrp.notified);
             self.dnssrp.notified += 1;
             if let Some(id) = id {
                 self.core.push_event(Event::DnsResult(id));

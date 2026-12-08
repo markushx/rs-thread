@@ -49,6 +49,11 @@ pub const MPL_SEEDS: usize = 35;
 /// burst of one or two multicasts inside the 64 ms retransmission window.
 pub const MPL_BUFS: usize = if cfg!(feature = "ftd") { 2 } else { 0 };
 
+/// Bytes of the queue of completed DNS queries (variable-length encoded:
+/// an address result takes about 40 bytes, a service about 150, a
+/// record-query response up to 520).
+pub const DNS_RESULT_BYTES: usize = 768;
+
 /// Network Data capacity in bytes.
 pub const NETDATA_LEN: usize = 512;
 
