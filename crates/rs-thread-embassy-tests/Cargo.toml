@@ -1,0 +1,40 @@
+[package]
+name = "rs-thread-embassy-tests"
+description = "Integration tests of rs-thread-embassy on the rs-thread-sim harness (not published)"
+# Own crate so that rs-thread-embassy needs no dev-dependency on rs-thread-sim,
+# whose test harness depends on rs-thread-embassy: no dependency cycle.
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+# The rs-thread-embassy features the tests are gated on.
+[features]
+default = ["ftd", "edge-nal", "ping", "joiner", "srp-client", "dns-client"]
+ftd = ["rs-thread-embassy/ftd"]
+edge-nal = ["rs-thread-embassy/edge-nal"]
+ping = ["rs-thread-embassy/ping"]
+joiner = ["rs-thread-embassy/joiner"]
+srp-client = ["rs-thread-embassy/srp-client"]
+dns-client = ["rs-thread-embassy/dns-client"]
+
+[dependencies]
+rs-thread-embassy = { path = "../rs-thread-embassy", default-features = false }
+
+[dev-dependencies]
+rs-thread-sim = { workspace = true, features = ["testing", "ftd"] }
+rs-thread-dns = { workspace = true, features = ["srp-client", "dns-client"] }
+rs-thread-core = { workspace = true }
+rs-thread-platform = { workspace = true }
+rs-thread-instance = { workspace = true }
+rs-thread-meshcop = { workspace = true }
+embassy-sync = { workspace = true }
+embassy-futures = { workspace = true }
+edge-nal = { version = "0.7", default-features = false }
+
+[lints]
+workspace = true

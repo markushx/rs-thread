@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["csl", "link-metrics", "log"]
+targets = ["x86_64-unknown-linux-gnu"]
+
 [features]
 # Thread 1.2 Link Metrics: Enhanced-ACK probing tables and subject/initiator
 # roles in the MAC. On by default.

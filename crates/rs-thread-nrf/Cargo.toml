@@ -12,6 +12,13 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+# One radio backend at a time; document the Nordic driver one.
+no-default-features = true
+features = ["radio-nrf802154", "hw-aes"]
+default-target = "thumbv7em-none-eabihf"
+targets = ["thumbv7em-none-eabihf"]
+
 [features]
 # Radio backends: exactly one must be enabled (both is a compile error).
 default = ["radio-embassy"]

@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["csl", "dns-client", "ftd", "ping", "srp-client", "testing"]
+targets = ["x86_64-unknown-linux-gnu"]
+
 [features]
 default = ["ftd", "srp-client", "dns-client", "csl", "ping"]
 # Router-capable nodes with the commissioner and Border Agent compiled in.
@@ -20,7 +25,7 @@ ftd = ["rs-thread-instance/ftd", "rs-thread-instance/joiner", "rs-thread-instanc
 # The SRP and DNS clients of the simulated instances.
 srp-client = ["rs-thread-instance/srp-client"]
 dns-client = ["rs-thread-instance/dns-client"]
-csl = ["rs-thread-mac/csl", "rs-thread-instance/csl"]
+csl = ["rs-thread-mac/csl", "rs-thread-instance/csl", "rs-thread-embassy?/csl"]
 ping = ["rs-thread-instance/ping"]
 # The async test harness (`testing` module): an in-memory 802.15.4 medium,
 # a lock-step virtual-time driver for `rs_thread_embassy::RsThread::run`

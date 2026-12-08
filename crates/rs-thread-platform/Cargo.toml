@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["log", "testing"]
+targets = ["x86_64-unknown-linux-gnu"]
+
 [features]
 # In-memory test radio (`radio::sim::TestRadio`) and mock clock.
 # Enabled automatically in test builds via `#[cfg(test)]` guards.

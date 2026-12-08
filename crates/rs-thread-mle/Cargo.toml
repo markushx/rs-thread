@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["csl", "ftd", "link-metrics", "log", "test-support"]
+targets = ["x86_64-unknown-linux-gnu"]
+
 [features]
 # Parent-side (router/FTD) handling of attaching children. On by default;
 # end-device-only builds can use `default-features = false`.

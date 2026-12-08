@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["bbr", "border-agent", "border-router", "commissioner", "csl", "dns-client", "edge-nal", "ftd", "joiner", "link-metrics", "log", "ping", "srp-client"]
+targets = ["x86_64-unknown-linux-gnu"]
+
 [features]
 default = ["ftd", "joiner", "bbr", "border-router", "commissioner", "border-agent", "srp-client", "dns-client", "ping", "csl", "link-metrics"]
 ftd = ["rs-thread-instance/ftd"]
@@ -51,12 +56,6 @@ rand_core = { workspace = true }
 edge-nal = { version = "0.7", default-features = false, optional = true }
 defmt = { workspace = true, optional = true }
 log = { workspace = true, optional = true }
-
-[dev-dependencies]
-# Enables the `edge-nal` feature for the tests (feature unification).
-rs-thread-embassy = { path = ".", default-features = false, features = ["edge-nal"] }
-rs-thread-sim = { workspace = true, features = ["testing", "ftd"] }
-rs-thread-dns = { workspace = true, features = ["srp-client", "dns-client"] }
 
 [lints]
 workspace = true

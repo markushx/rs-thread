@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["bench", "conformance", "ecdsa", "ecjpake", "log", "soft-crypto"]
+targets = ["x86_64-unknown-linux-gnu"]
+
 [features]
 default = ["soft-crypto"]
 # Software crypto backend (`crypto::soft::SoftCrypto`) on RustCrypto crates.

@@ -1,6 +1,5 @@
 [package]
 name = "rs-thread-br"
-publish = false
 description = "Thread Border Router components: TUN interface, OMR prefix / routing, SRP advertising proxy, DNS proxy"
 version.workspace = true
 edition.workspace = true
@@ -12,6 +11,9 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
 
 [features]
 default = []

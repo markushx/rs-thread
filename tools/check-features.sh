@@ -99,8 +99,9 @@ crate rs-thread-instance yes ftd bbr bbr-server joiner commissioner border-agent
     scan-servers link-metrics ping csl link-metrics-manager history-tracker \
     ip6-fragmentation srp-client dns-client border-router srp-server trel \
     host-interface defmt log
-crate rs-thread-embassy yes ftd bbr border-router joiner commissioner border-agent \
+crate rs-thread-embassy no ftd bbr border-router joiner commissioner border-agent \
     srp-client dns-client ping csl link-metrics edge-nal defmt log
+crate rs-thread-embassy-tests default
 crate rs-thread-sim default ftd srp-client dns-client csl ping testing
 crate rs-thread-cli default ftd dataset scan ping tables netdata srp srp-server dns csl udp \
     diag border-router bbr bbr-server linkmetrics commissioning joiner scan-servers \

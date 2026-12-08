@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+features = ["esp32c6", "instance", "matter"]
+default-target = "riscv32imac-unknown-none-elf"
+targets = ["riscv32imac-unknown-none-elf"]
+
 [features]
 # Default to ESP32-C6 (the primary target: DevKitC-1 and M5Stack NanoC6).
 # For ESP32-H2 builds pass --no-default-features --features esp32h2.

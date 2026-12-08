@@ -4,7 +4,7 @@
 //! key and the key sequence, and with their own outgoing frame counter.
 //!
 //! [`TrelSecurity`] implements
-//! [`FrameSecurity`](rs_thread_mac::frame_security::FrameSecurity) so the MAC
+//! [`rs_thread_mac::frame_security::FrameSecurity`] so the MAC
 //! of a TREL-only device can use it in place of the
 //! [`KeyManager`](rs_thread_mac::security::KeyManager). Key ID mode 2 (Thread
 //! discovery frames) and mode 0 (Joiner Entrust) are not handled here; a

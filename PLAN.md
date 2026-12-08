@@ -397,6 +397,12 @@ Security-relevant decisions for the review before M4:
 - [x] Add Github actions to build and release with trusted publishing
 - [x] Push to Github (PR #10 merged)
 - [ ] Release crates to crates.io
+  - [x] Release preparation (2026-12-08): 23 crates publishable (all `rs-thread-*` names free; `rs-thread-cli`, `rs-thread-br` and `rsthread-br-posix` added); not published: `openthread-sys` (the crates.io name belongs to esp-rs since 0.2.0, our copy continues the 0.1.x line as host-side test oracle), `rs-thread-difftest`, `rs-thread-rcp-sim`, `rs-thread-embassy-tests`
+  - [x] Dependency cycle `rs-thread-sim` (test harness) ↔ `rs-thread-embassy` (dev-dependency) removed: the embassy integration tests moved to the unpublished `rs-thread-embassy-tests`
+  - [x] MSRV 1.95 for the whole workspace (was 1.88, `rs-thread-matter` 1.92); `aes` / `sha2` caps for the old MSRV lifted
+  - [x] docs.rs settings for every published crate (every feature but `defmt`; `rs-thread-nrf` on `thumbv7em-none-eabihf` with `radio-nrf802154` + `hw-aes`, `rs-thread-esp` on `riscv32imac-unknown-none-elf` with `esp32c6`, `instance`, `matter`)
+  - [x] Release workflow: one `cargo publish --workspace --no-verify` (dependency order and index waits by cargo) instead of 19 hand-ordered steps that included the then unpublishable `rs-thread-cli` and missed `rs-thread-esp` / `rs-thread-sim`
+  - [ ] First release by hand with an API token (`cargo publish --workspace`, after a `--dry-run`), then register `release.yml` as trusted publisher for each crate on crates.io
 - [x] Announce / Market rs-thread (email drafts: announcement for rs-matter / embedded Rust community, OpenThread bug findings, Thread Group spec issues)
 
 ## Phase 16 – Port ot-br-posix

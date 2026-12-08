@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["border-agent", "cert-log", "commissioner", "ftd", "joiner", "log", "tcat"]
+targets = ["x86_64-unknown-linux-gnu"]
+
 [features]
 # Leader / router side: dataset leader handlers, commissioner session state.
 default = ["ftd", "joiner", "commissioner", "border-agent"]

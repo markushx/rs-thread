@@ -12,6 +12,11 @@ keywords.workspace = true
 categories.workspace = true
 readme = "../../README.md"
 
+[package.metadata.docs.rs]
+# Every feature but `defmt` (it excludes `log`).
+features = ["bbr", "border-router", "csl", "ftd", "link-metrics", "log", "trel"]
+targets = ["x86_64-unknown-linux-gnu"]
+
 [features]
 # Router-only code: leader / router side of the TMF exchanges, routing and
 # forwarding of other nodes' traffic, indirect queues for sleepy children.
