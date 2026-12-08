@@ -29,14 +29,14 @@ use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_time::Timer;
 use nrf52840_leader::Board;
-use rs_thread_core::crypto::soft::SoftCrypto;
+use nrf52840_leader::{CRYPTO, Crypto};
+use panic_probe as _;
 use rs_thread_core::settings::NetworkInfo;
-use rs_thread_embassy::{RsThread, Resources};
+use rs_thread_embassy::{Resources, RsThread};
 use rs_thread_flash::{FlashWriter, Settings, Shared};
 use rs_thread_instance::{Dataset, Instance};
 use rs_thread_nrf::{EmbassyAlarm, EmbassyClock, NrfRng};
 use rs_thread_platform::Radio;
-use panic_probe as _;
 use static_cell::StaticCell;
 
 defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
@@ -45,7 +45,7 @@ defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
 type Store = Shared<1536, 16>;
 static STORE: Store = Store::new();
 type Res =
-    Resources<NoopRawMutex, EmbassyClock, Settings<'static, 1536, 16>, SoftCrypto, NrfRng<'static>>;
+    Resources<NoopRawMutex, EmbassyClock, Settings<'static, 1536, 16>, Crypto, NrfRng<'static>>;
 static RES: StaticCell<Res> = StaticCell::new();
 
 /// Address pinged periodically: the Leader ALOC (`<prefix>:0:ff:fe00:fc00`).
@@ -53,9 +53,39 @@ static RES: StaticCell<Res> = StaticCell::new();
 /// feature the node leads itself and pings the realm-local all-routers
 /// multicast address (`ff03::2`); every router answers.
 #[cfg(not(feature = "leader"))]
-const PEER: Ipv6Addr = Ipv6Addr::new(0xfdde, 0xad00, 0xbeef, 0, 0, 0xff, 0xfe00, 0xfc00);
+const PEER: Ipv6Addr = leader_aloc(&nrf52840_leader::DATASET_TLVS);
 #[cfg(feature = "leader")]
 const PEER: Ipv6Addr = Ipv6Addr::new(0xff03, 0, 0, 0, 0, 0, 0, 2);
+
+/// The Leader ALOC `<mesh-local prefix>:0:ff:fe00:fc00` of a dataset (its
+/// Mesh-Local Prefix TLV, type 7, 8 bytes).
+#[cfg(not(feature = "leader"))]
+const fn leader_aloc(tlvs: &[u8]) -> Ipv6Addr {
+    let mut i = 0;
+    while i + 2 <= tlvs.len() {
+        let (ty, len) = (tlvs[i], tlvs[i + 1] as usize);
+        if ty == 7 && len == 8 && i + 2 + 8 <= tlvs.len() {
+            let p = i + 2;
+            return Ipv6Addr::new(
+                be16(tlvs, p),
+                be16(tlvs, p + 2),
+                be16(tlvs, p + 4),
+                be16(tlvs, p + 6),
+                0,
+                0xff,
+                0xfe00,
+                0xfc00,
+            );
+        }
+        i += 2 + len;
+    }
+    panic!("dataset has no Mesh-Local Prefix TLV");
+}
+
+#[cfg(not(feature = "leader"))]
+const fn be16(b: &[u8], i: usize) -> u16 {
+    ((b[i] as u16) << 8) | b[i + 1] as u16
+}
 const PING_PERIOD_SECS: u64 = 5;
 const STATUS_PERIOD_SECS: u64 = 10;
 const PING_PAYLOAD: usize = 32;
@@ -69,6 +99,12 @@ async fn main(spawner: Spawner) {
         button1,
         ..
     } = nrf52840_leader::init(&spawner);
+    // Why the chip (re)started: POWER.RESETREAS (bit 0 reset pin, 1 watchdog,
+    // 2 soft reset, 3 CPU lockup, 16.. wake-ups; 0 = power-on). The bits
+    // accumulate until written back, so clear them for the next boot.
+    let reset_reason = embassy_nrf::pac::POWER.resetreas().read();
+    embassy_nrf::pac::POWER.resetreas().write_value(reset_reason);
+    info!("reset reason: RESETREAS {:#x}", reset_reason.0);
     nrf52840_leader::flash::check();
     if nrf52840_leader::flash::factory_reset_requested(&button1).await {
         info!("factory reset: erasing the settings");
@@ -106,7 +142,7 @@ async fn main(spawner: Spawner) {
     config.mle.router.eligible = !cfg!(feature = "child-only");
     info!("router eligible: {}", config.mle.router.eligible);
     let res: &'static Res = Resources::init(RES.uninit(), EmbassyClock, |slot| {
-        Instance::init(slot, config, STORE.settings(), SoftCrypto, rng);
+        Instance::init(slot, config, STORE.settings(), CRYPTO, rng);
     });
     let ot = RsThread::new(res);
 

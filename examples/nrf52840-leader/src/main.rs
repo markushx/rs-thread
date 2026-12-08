@@ -12,17 +12,17 @@ use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_time::Timer;
 use nrf52840_leader::Board;
-use rs_thread_core::crypto::soft::SoftCrypto;
-use rs_thread_embassy::{RsThread, Resources};
+use nrf52840_leader::{CRYPTO, Crypto};
+use panic_probe as _;
+use rs_thread_embassy::{Resources, RsThread};
 use rs_thread_instance::{ExtAddress, Instance};
 use rs_thread_nrf::{EmbassyAlarm, EmbassyClock, NrfRng};
 use rs_thread_platform::{Radio, RamSettings};
-use panic_probe as _;
 use static_cell::StaticCell;
 
 defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
 
-type Res = Resources<NoopRawMutex, EmbassyClock, RamSettings<4096>, SoftCrypto, NrfRng<'static>>;
+type Res = Resources<NoopRawMutex, EmbassyClock, RamSettings<4096>, Crypto, NrfRng<'static>>;
 static RES: StaticCell<Res> = StaticCell::new();
 
 const PAINT: u32 = 0xDEAD_BEEF;
@@ -86,7 +86,7 @@ async fn main(spawner: Spawner) {
     // Built in place in static memory: the instance is ~100 kB, it never
     // lives on the stack.
     let res: &'static Res = Resources::init(RES.uninit(), EmbassyClock, |slot| {
-        Instance::init(slot, config, RamSettings::<4096>::new(), SoftCrypto, rng);
+        Instance::init(slot, config, RamSettings::<4096>::new(), CRYPTO, rng);
     });
     info!("stack peak during init {} bytes", stack_high_water());
     // Steady state from here on: measure again from a clean pattern.

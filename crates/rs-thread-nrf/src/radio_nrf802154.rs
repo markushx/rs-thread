@@ -606,10 +606,10 @@ impl Radio for NrfRadio<'_> {
         if psdu.len() < 2 || psdu.len() > MAX_PSDU_SIZE + 2 {
             return Err(RadioErrorKind::TxInvalid);
         }
-        if let Some(buf) = ack_psdu_buf.as_ref() {
-            if buf.len() < MAX_PSDU_SIZE + 2 {
-                return Err(RadioErrorKind::RxInvalid);
-            }
+        if let Some(buf) = ack_psdu_buf.as_ref()
+            && buf.len() < MAX_PSDU_SIZE + 2
+        {
+            return Err(RadioErrorKind::RxInvalid);
         }
 
         // The frame goes out on its own channel; the driver's channel (what it
@@ -635,11 +635,11 @@ impl Radio for NrfRadio<'_> {
             dynamic_data_is_set: psdu_tx.header_updated,
         };
 
-        if let Some(threshold) = cca_threshold {
-            if self.cca_threshold != Some(threshold) {
-                self.cca_threshold = Some(threshold);
-                self.hw.set_cca(Cca::ed_from_dbm(threshold));
-            }
+        if let Some(threshold) = cca_threshold
+            && self.cca_threshold != Some(threshold)
+        {
+            self.cca_threshold = Some(threshold);
+            self.hw.set_cca(Cca::ed_from_dbm(threshold));
         }
         let cca = cca_threshold.is_some();
 
@@ -660,11 +660,11 @@ impl Radio for NrfRadio<'_> {
             && psdu_tx.max_csma_backoffs.is_none_or(|b| b > 0)
         {
             // CSMA_BACKOFF is reported: the driver does the channel access.
-            if let Some(backoffs) = psdu_tx.max_csma_backoffs {
-                if self.csma_max_backoffs != Some(backoffs) {
-                    self.csma_max_backoffs = Some(backoffs);
-                    self.hw.set_csma_ca_max_backoffs(backoffs);
-                }
+            if let Some(backoffs) = psdu_tx.max_csma_backoffs
+                && self.csma_max_backoffs != Some(backoffs)
+            {
+                self.csma_max_backoffs = Some(backoffs);
+                self.hw.set_csma_ca_max_backoffs(backoffs);
             }
             HwRadio::transmit_csma_ca_with(&mut self.hw, data, props, channel, ack).await
         } else {

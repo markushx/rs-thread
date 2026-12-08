@@ -33,14 +33,14 @@ use embassy_nrf::{bind_interrupts, peripherals, uarte};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_time::Timer;
 use nrf52840_leader::Board;
+use nrf52840_leader::{CRYPTO, Crypto};
+use panic_probe as _;
 use rs_thread_cli::Cli;
-use rs_thread_core::crypto::soft::SoftCrypto;
-use rs_thread_embassy::{RsThread, Resources};
+use rs_thread_embassy::{Resources, RsThread};
 use rs_thread_flash::{FlashWriter, Settings, Shared};
 use rs_thread_instance::Instance;
 use rs_thread_nrf::{EmbassyAlarm, EmbassyClock, NrfRng};
 use rs_thread_platform::Radio;
-use panic_probe as _;
 use static_cell::StaticCell;
 
 defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
@@ -52,7 +52,7 @@ bind_interrupts!(struct Irqs {
 /// RAM image of the settings (bytes) and the number of distinct keys tracked.
 static STORE: Shared<2048, 16> = Shared::new();
 type Store = Settings<'static, 2048, 16>;
-type Res = Resources<NoopRawMutex, EmbassyClock, Store, SoftCrypto, NrfRng<'static>>;
+type Res = Resources<NoopRawMutex, EmbassyClock, Store, Crypto, NrfRng<'static>>;
 static RES: StaticCell<Res> = StaticCell::new();
 static RX_BUF: StaticCell<[u8; 256]> = StaticCell::new();
 static TX_BUF: StaticCell<[u8; 512]> = StaticCell::new();
@@ -128,7 +128,7 @@ async fn main(spawner: Spawner) {
     info!("RsThread CLI");
     let config = rs_thread_instance::Config::router(rs_thread_instance::RANDOM_EXT_ADDRESS, caps);
     let res: &'static Res = Resources::init(RES.uninit(), EmbassyClock, |slot| {
-        Instance::init(slot, config, STORE.settings(), SoftCrypto, rng);
+        Instance::init(slot, config, STORE.settings(), CRYPTO, rng);
     });
     let ot = RsThread::new(res);
 
@@ -221,7 +221,7 @@ fn feed(
     l: &mut Line,
     c: u8,
     cli: &mut Cli,
-    ot: &RsThread<'_, NoopRawMutex, EmbassyClock, Store, SoftCrypto, NrfRng<'static>>,
+    ot: &RsThread<'_, NoopRawMutex, EmbassyClock, Store, Crypto, NrfRng<'static>>,
     o: &mut Sink,
 ) {
     let was_cr = core::mem::take(&mut l.after_cr);

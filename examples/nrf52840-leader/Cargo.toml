@@ -9,12 +9,15 @@ publish = false
 [workspace]
 
 [features]
-default = ["radio-nrf802154", "ping"]
+default = ["radio-nrf802154", "ping", "hw-crypto"]
 # Radio backend of `rs-thread-nrf`: exactly one. `radio-nrf802154` (Nordic driver + MPSL)
 # is the default; `radio-embassy` is the pure-Rust one
 # (`--no-default-features --features radio-embassy`).
 radio-embassy = ["rs-thread-nrf/radio-embassy", "cortex-m/critical-section-single-core"]
 radio-nrf802154 = ["rs-thread-nrf/radio-nrf802154"]
+# AES-128 on the ECB peripheral (`rs_thread_nrf::NrfCrypto`) for the Thread
+# stack; without the feature the firmware uses the software `SoftCrypto`.
+hw-crypto = ["rs-thread-nrf/hw-aes"]
 # ICMPv6 echo-request sender of the instance (`Instance::ping`); the `node`
 # binary pings its peer periodically and needs it.
 ping = ["rs-thread-instance/ping"]

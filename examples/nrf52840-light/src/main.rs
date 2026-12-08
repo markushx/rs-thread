@@ -31,27 +31,15 @@ use core::mem::size_of_val;
 
 use defmt::info;
 use defmt_rtt as _;
+use embassy_embedded_hal::flash::partition::Partition;
 use embassy_executor::Spawner;
 use embassy_futures::select::select;
 use embassy_nrf::gpio::Level;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync::mutex::Mutex as AsyncMutex;
 use embassy_time::Timer;
 use nrf52840_leader::Board;
-use rs_thread_core::crypto::soft::SoftCrypto;
-use rs_thread_core::settings::SettingsKey;
-use rs_thread_embassy::{RsThread, Resources};
-use embassy_embedded_hal::flash::partition::Partition;
-use embassy_sync::mutex::Mutex as AsyncMutex;
-use rs_thread_flash::{FlashWriter, Settings, Shared};
-use rs_thread_instance::{ExtAddress, Instance};
-#[cfg(feature = "ble")]
-use rs_thread_matter::ble::TroubleBtpGattContext;
-#[cfg(feature = "ble")]
-use rs_thread_matter::driver::ThreadCoexRunner;
-use rs_thread_matter::driver::ThreadRunner;
-use rs_thread_matter::flash_kv::FlashKv;
-use rs_thread_nrf::{EmbassyAlarm, EmbassyClock, NrfRng};
-use rs_thread_platform::{Radio, SettingsStore};
+use nrf52840_leader::{CRYPTO, Crypto as ThreadCrypto};
 use panic_probe as _;
 use rs_matter::crypto::{Crypto, default_crypto};
 use rs_matter::dm::clusters::app::level_control::LevelControlHooks;
@@ -67,6 +55,18 @@ use rs_matter::utils::cell::RefCell;
 use rs_matter::utils::init::InitMaybeUninit;
 use rs_matter::utils::sync::blocking::Mutex;
 use rs_matter::{Matter, clusters, devices};
+use rs_thread_core::settings::SettingsKey;
+use rs_thread_embassy::{Resources, RsThread};
+use rs_thread_flash::{FlashWriter, Settings, Shared};
+use rs_thread_instance::{ExtAddress, Instance};
+#[cfg(feature = "ble")]
+use rs_thread_matter::ble::TroubleBtpGattContext;
+#[cfg(feature = "ble")]
+use rs_thread_matter::driver::ThreadCoexRunner;
+use rs_thread_matter::driver::ThreadRunner;
+use rs_thread_matter::flash_kv::FlashKv;
+use rs_thread_nrf::{EmbassyAlarm, EmbassyClock, NrfRng};
+use rs_thread_platform::{Radio, SettingsStore};
 use static_cell::StaticCell;
 
 defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
@@ -84,8 +84,13 @@ const BUMP: usize = if cfg!(feature = "ble") {
     28 * 1024
 };
 
-type Res =
-    Resources<NoopRawMutex, EmbassyClock, Settings<'static, 1536, 16>, SoftCrypto, NrfRng<'static>>;
+type Res = Resources<
+    NoopRawMutex,
+    EmbassyClock,
+    Settings<'static, 1536, 16>,
+    ThreadCrypto,
+    NrfRng<'static>,
+>;
 static RES: StaticCell<Res> = StaticCell::new();
 
 type LightStack = MatterStack<'static, BUMP, ThreadNetworks>;
@@ -347,7 +352,7 @@ async fn main(spawner: Spawner) {
     #[cfg(feature = "med")]
     let config = rs_thread_instance::Config::end_device(ext, caps);
     let res: &'static Res = Resources::init(RES.uninit(), EmbassyClock, |slot| {
-        Instance::init(slot, config, THREAD_STORE.settings(), SoftCrypto, rng);
+        Instance::init(slot, config, THREAD_STORE.settings(), CRYPTO, rng);
     });
     let ot = RsThread::new(res);
     info!("stack peak after Thread init {} bytes", stack_high_water());
@@ -379,10 +384,14 @@ async fn main(spawner: Spawner) {
     }
     info!(
         "pairing: discriminator {} passcode {} (rs-matter test device, vendor 0xFFF1 product 0x8000)",
-        TEST_DEV_COMM.discriminator(), 20202021u32
+        TEST_DEV_COMM.discriminator(),
+        20202021u32
     );
     if let Some(basic) = TEST_DEV_COMM.passcode() {
-        info!("manual pairing code {}", basic.compute_pretty_pairing_code().as_str());
+        info!(
+            "manual pairing code {}",
+            basic.compute_pretty_pairing_code().as_str()
+        );
     }
     // Logs `SetupQRCode: [MT:...]`.
     #[cfg(feature = "ble")]
