@@ -328,11 +328,17 @@ slots filled and five subtypes on the commissionable service it can approach the
 
 ## Crypto timing (measured, `cryptobench`)
 
-Software baseline and the ESP32-C6 hardware AES, measured 2026-12-02 with the
-`cryptobench` bins (`--features cryptobench`; `rs_thread_core::crypto::bench`,
-release builds with the examples' `opt-level = "s"`). Before timing, every
-backend passed the conformance suite (`rs_thread_core::crypto::conformance`:
-107 backend checks, 56 curve / EC-JPAKE checks).
+Two runs of the `cryptobench` bins (`--features cryptobench`;
+`rs_thread_core::crypto::bench`, release builds with the examples'
+`opt-level = "s"`; how to run: `docs/esp32c6-hardware.md`). Before timing,
+every backend passed the conformance suite
+(`rs_thread_core::crypto::conformance`: 107 backend checks, 56 curve /
+EC-JPAKE checks).
+
+**First run, 2026-12-02: software baseline and the first hardware AES.** The
+ESP32-C6 ran at esp-hal's default **80 MHz**, and `EspCrypto` had AES only
+(SHA and the rest software). The firmwares now run at 160 MHz, so use the
+second table for the C6.
 
 | Case | nRF52840 `SoftCrypto` (64 MHz, DWT) | ESP32-C6 `SoftCrypto` (80 MHz) | ESP32-C6 `EspCrypto` (hardware AES) |
 |---|---:|---:|---:|
@@ -348,28 +354,83 @@ backend passed the conformance suite (`rs_thread_core::crypto::conformance`:
 | EC-JPAKE round 1 (client write + server read) | 2.45 s | 1.30 s | 1.30 s (software) |
 | EC-JPAKE round 2 (server write + client read) | 1.23 s | 0.65 s | 0.65 s (software) |
 
+**Second run, 2026-12-08: current hardware backends.** ESP32-C6 at
+**160 MHz** (`CpuClock::max()`; `EspCrypto` with hardware AES, SHA-256 / HMAC
+and ECDSA verification on the ECC block); nRF52840 `NrfCrypto` (AES on the ECB
+peripheral through MPSL, 64 MHz as before):
+
+| Case | ESP32-C6 `SoftCrypto` (160 MHz) | ESP32-C6 `EspCrypto` (160 MHz) | nRF52840 `NrfCrypto` (64 MHz) |
+|---|---:|---:|---:|
+| AES-128 block | 31 µs | 15 µs | 19 µs |
+| CCM*, 127-byte frame, MIC-32 | 594 µs | 321 µs | 551 µs |
+| SHA-256, 1 KiB | 486 µs | 181 µs | 0.90 ms (software) |
+| HMAC-SHA256, 1 KiB | 582 µs | 298 µs | 1.11 ms (software) |
+| AES-CMAC, 1 KiB | 2.07 ms | 1.03 ms | 1.61 ms |
+| P-256 `mul_base` / `mul` | 79 ms | 79 ms (software) | 298 ms (software) |
+| ECDSA sign | 167 ms | 167 ms (software) | 618 ms (software) |
+| ECDSA verify | 88 ms | 21 ms (ECC block) | 334 ms (software) |
+| EC-JPAKE round 1 / round 2 | 653 / 328 ms | 651 / 327 ms (software) | 2.44 / 1.23 s (software) |
+
 Observations:
 
 - Every secured 802.15.4 frame the MAC handles in software costs one CCM*
-  (about 1.9 ms on the nRF52840, 1.2 ms on the C6 in software). On the nRF52840
-  the 802.15.4 driver secures transmitted frames itself; received frames and MLE
-  messages go through `SoftCrypto`.
-- The ESP32-C6 hardware AES block takes 25 µs although the AES peripheral itself
-  needs about 1 µs: `EspAes128` writes the key and takes a critical section for
-  every block. Keeping the key loaded (or using DMA mode for CCM* / CMAC runs)
-  should cut most of it.
-- `EspAes128::encrypt_block` leaves the block unchanged when `EspCrypto::init`
-  has not been called. It must fail loudly instead (panic or a software fallback),
-  since a silent no-op returns plaintext as ciphertext.
-- The ESP32-C6 runs at 80 MHz: `esp_hal::Config::default()` (used by
-  `cryptobench`, `esp32c6-leader` and `esp32c6-light`) selects
-  `CpuClock::_80MHz`. At `CpuClock::max()` (160 MHz) every software case should
-  take about half the time, before any hardware acceleration.
+  (about 1.9 ms on the nRF52840, 1.2 ms on the C6 at 80 MHz, 0.6 ms at
+  160 MHz). On the nRF52840 the 802.15.4 driver secures transmitted frames
+  itself; received frames and MLE messages go through the AES backend
+  (`NrfCrypto`: ECB through MPSL).
+- The ESP32-C6 hardware AES block takes 15 µs at 160 MHz (25 µs at 80 MHz)
+  although the peripheral itself needs about 1 µs: `EspAes128` writes the key
+  and takes a critical section for every block. esp-hal 1.2 does not expose the
+  registers needed to keep a key loaded, and its DMA mode costs more than it
+  saves for the 1 to 8 blocks of a frame.
+- `EspAes128` is a software AES when `EspCrypto::init` was not called before the
+  handle was created; it never returns the block unchanged.
+- 160 MHz (`CpuClock::max()`, now set in `cryptobench`, `esp32c6-leader` and
+  `esp32c6-light`; esp-hal's default is 80 MHz) halves every software case of
+  the first table (P-256 158 ms to 79 ms).
+- The ECC block only helps verification (88 ms to 21 ms): it has no
+  constant-time mode, so signing, EC-JPAKE and PASE / CASE keys stay in
+  software (open decision, PLAN Phase 18). It returns 2·P for the scalar 1;
+  `rs_thread_esp::ecc::affine_mul_public` answers k = 1 in software, and
+  `cryptobench` checks a valid signature with s = r (u2 = 1).
+- Image size, text, before to after the ECC / ECDSA step: ESP32-C6 `cryptobench`
+  719382 to 737174 B, leader 838312 to 838442 B, light 1599900 to 1600110 B;
+  RAM +8 to +24 B (ECC driver slot and counters). nRF52840 `NrfCrypto`: leader
+  `node` 344500 to 342000 B, `cryptobench` 164048 to 184988 B (both backends).
 - P-256 dominates commissioning: a Thread Joiner's EC-JPAKE handshake is about
   3.7 s of curve arithmetic on the nRF52840 (2 s on the C6). Matter PASE / CASE
   use rs-matter's own RustCrypto P-256, which has the same cost per multiplication.
-- PASE / CASE durations of a BLE commissioning run are not measured yet (the
-  border router's RCP was not attached for this run).
+- PASE / CASE durations: see the next section.
+
+## Commissioning time, hardware vs software crypto
+
+BLE commissioning with chip-tool (`pairing code-thread`) through the OTBR,
+2026-12-08. Each run erases the flash, flashes the light and uses a fresh node
+ID; `hw` and `sw` builds alternate. Times come from chip-tool's log
+timestamps. "Total" runs from Bluetooth on to "Commissioning complete". Medians:
+
+| Phase | ESP32-C6 HW (5) | ESP32-C6 SW (5) | nRF52840 HW (4) | nRF52840 SW (4) |
+|---|---:|---:|---:|---:|
+| PASE | 1.29 s | 1.29 s | 3.07 s | 3.09 s |
+| Sigma1 → Sigma2 (answered Sigma1) | 0.76 s | 0.73 s | 1.44 s | 1.45 s |
+| Sigma3 → complete | 0.69 s | 1.09 s | 1.53 s | 1.56 s |
+| PASE → first Sigma1 | 4.7 s | 5.0 s | 8.9 s | 9.0 s |
+| Total, no Sigma1 lost | 9.1 s | 10.7 s | 16.4 s | 16.3 s |
+| Runs with the first Sigma1 lost | 0 / 5 | 2 / 5 | 2 / 4 | 3 / 4 |
+
+- PASE (SPAKE2+) uses secret scalars and stays in software in both builds.
+  The nRF52840 takes 3.1 s for it against 1.3 s on the C6 at 160 MHz.
+- The only crypto gain is the ECDSA certificate-chain verification after
+  Sigma3 on the C6's ECC block: about 0.4 s. On the nRF52840 only AES moved
+  to hardware, and the times are equal.
+- A lost first Sigma1 costs about 18 s each time (chip-tool's 13 s timeout plus
+  the retry). It happens with both crypto builds on both boards, so it is
+  unrelated to crypto. It dominates the commissioning time.
+- PASE → first Sigma1 is Thread attach, SRP registration and the commissioner's
+  DNS-SD lookup.
+- Flash / RAM of the light firmwares: ESP32-C6 hardware build 1,335,044 B vs
+  software 1,336,890 B (−1.8 KB), RAM +24 B; nRF52840 899,152 B vs 899,044 B
+  (+108 B), RAM unchanged.
 
 ## RAM reductions: MPL buffers and DNS results
 

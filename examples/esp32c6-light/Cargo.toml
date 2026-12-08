@@ -13,7 +13,11 @@ publish = false
 # under trouble-host. An unprovisioned light (nothing stored, no
 # RSTHREAD_DATASET) advertises and waits for its Thread network over BLE.
 # `--no-default-features` builds the Thread-only light.
-default = ["ble", "log-rtt"]
+default = ["ble", "log-rtt", "hw-crypto"]
+# Hardware AES-128, SHA-256, HMAC-SHA256 and ECDSA verification (ECC block)
+# under the Thread stack and rs-matter (see esp32c6-leader). `--no-default-features --features ble,log-rtt` builds the
+# software variant.
+hw-crypto = ["esp32c6-leader/hw-crypto", "rs-thread-esp/instance", "rs-thread-esp/matter"]
 # BLE and 802.15.4 share the RF front end; the commissioner sends
 # ConnectNetwork over BLE and gets the answer over BLE after the Thread attach.
 # esp-radio's `coex` feature (Wi-Fi coexistence) cannot be combined with
@@ -36,7 +40,7 @@ log-rtt = ["dep:defmt-rtt"]
 [dependencies]
 # Board constants (flash layout, test dataset) from the leader firmware; the
 # light does its own esp_hal::init() to also get the AES and BT peripherals.
-esp32c6-leader = { path = "../esp32c6-leader" }
+esp32c6-leader = { path = "../esp32c6-leader", default-features = false, features = ["board-devkitc1"] }
 
 rs-thread-core     = { path = "../../crates/rs-thread-core",     features = ["defmt", "soft-crypto", "ecdsa", "ecjpake"] }
 rs-thread-platform = { path = "../../crates/rs-thread-platform", features = ["defmt"] }

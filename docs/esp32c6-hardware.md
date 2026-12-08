@@ -88,6 +88,82 @@ Observed, open:
   `espflash monitor --log-format defmt`. The leader prints status lines with
   `esp_println` on the same port.
 
+## Hardware crypto
+
+`rs_thread_esp::EspCrypto` (Thread stack) and
+`rs_thread_esp::matter::EspMatterCrypto` (rs-matter, `esp32c6-light`) use three
+accelerators; the crate documentation of `crates/rs-thread-esp` ("Hardware
+crypto") has the design.
+
+| Peripheral | Used for | Not used for |
+|---|---|---|
+| AES | AES-128 blocks: CCM\* of 802.15.4 frames, AES-CMAC, rs-matter AES-CCM | DMA mode (slower than software for the 1 to 8 blocks of a frame) |
+| SHA | SHA-256, HMAC-SHA256, shared by the Thread and rs-matter tasks | SHA-1 |
+| ECC | ECDSA verification (`u1·G`, `u2·Q`), on-curve check of received points | everything with a secret scalar: signing, EC-JPAKE, ECDH, PASE / CASE keys (the block has no constant-time mode; open decision in PLAN Phase 18) |
+
+- Clock: all ESP firmwares run at 160 MHz (`CpuClock::max()`). esp-hal's default
+  is 80 MHz; the 2026-12-02 baseline in `docs/memory-budget.md` is at 80 MHz.
+- Peripherals are handed over once, before the stack starts (in
+  `esp32c6_leader::init` and in the light's `main`):
+  `EspCrypto::init(Aes::new(p.AES), Sha::new(p.SHA), Ecc::new(p.ECC, Default::default()))`.
+- The ECC block returns 2·P for the scalar 1; the wrapper answers k = 1 in
+  software. A valid ECDSA signature with s = r exposed it.
+- Features: `hw-crypto` (default) in `esp32c6-leader` and `esp32c6-light`;
+  `--no-default-features` (plus `ble,log-rtt` for the light) builds the
+  `SoftCrypto` variant.
+
+Results (2026-12-08, 160 MHz; full tables in `docs/memory-budget.md`):
+
+| Case | Software | Hardware |
+|---|---:|---:|
+| CCM\*, 127-byte frame | 594 µs | 321 µs |
+| SHA-256, 1 KiB | 486 µs | 181 µs |
+| ECDSA verify | 88 ms | 21 ms |
+| ECDSA sign, EC-JPAKE | unchanged (software) | |
+
+BLE commissioning (10 runs, alternating variants): PASE 1.29 s in both (secret
+scalars, software); Sigma3 to done 0.69 s with hardware against 1.09 s; total
+9.1 s against 10.7 s when no Sigma1 is lost. Leader (`EspCrypto`) against the
+nRF52840 `node` (`NrfCrypto`): 95 / 95 pings in 8 min, no security errors.
+
+### Running `cryptobench`
+
+The `cryptobench` bin runs the conformance suite and the benchmark on the
+software backend and on the hardware backend, then checks the shared SHA, the
+ECC block (hardware against software, counters; `faults` must be 0) and
+`EspMatterCrypto`. It prints with defmt and ends with
+`cryptobench done: soft <ok>, esp-hw <ok>`.
+
+ESP32-C6 (RTT through probe-rs):
+
+```sh
+cd examples/esp32c6-leader
+cargo run --release --bin cryptobench --features cryptobench
+```
+
+If the USB-JTAG module does not answer (it often stops after espflash), log
+over the serial port instead:
+
+```sh
+cargo build --release --bin cryptobench --features cryptobench,log-serial
+espflash flash --chip esp32c6 --port /dev/cu.usbmodem<ESP> --non-interactive \
+  --monitor --log-format defmt <target-dir>/riscv32imac-unknown-none-elf/release/cryptobench
+```
+
+nRF52840 DK (RTT, DWT cycle counter at 64 MHz). Software P-256 takes about
+300 ms per multiplication, so the run takes a minute or two. It needs the
+toolchain of `CLAUDE.md` (MPSL is linked), including the macOS `llvm-ar` shim:
+
+```sh
+cd examples/nrf52840-leader
+PATH="$SHIM:$PATH" cargo run --release --bin cryptobench --features cryptobench
+```
+
+Its results (`NrfCrypto`, AES on the ECB through MPSL) are in
+`docs/memory-budget.md`; the backend notes are in the `rs-thread-nrf` crate
+documentation ("ECB sharing and `hw-aes`"). Without the default feature
+`hw-crypto` only the software backend runs.
+
 ## Flash / RAM
 
 See `docs/memory-budget.md`, section "ESP32-C6 firmware".
