@@ -10,10 +10,13 @@
 //! firmware (channel 15, PAN ID 0x1234, name "rs-thread").
 //!
 //! The light runs rs-matter's on-off light model over Thread
-//! (`rs_thread_matter::driver::ThreadRunner`).  It uses the RustCrypto backend
-//! for Matter's CASE/PASE and device attestation; rs-thread's Thread stack uses
-//! the software crypto backend (`SoftCrypto`).  Hardware AES (`EspCrypto`) is
-//! initialised but not yet wired into the Thread stack.
+//! (`rs_thread_matter::driver::ThreadRunner`).  With the default `hw-crypto`
+//! feature the Thread stack (`EspCrypto`) and rs-matter
+//! (`rs_thread_esp::matter::EspMatterCrypto`: SHA-256, HMAC and AES-CCM on the
+//! accelerators, the point multiplications of ECDSA verification on the ECC
+//! block, RustCrypto for everything with a secret key) use the ESP32-C6
+//! hardware; without it
+//! both use software (`SoftCrypto`, rs-matter's RustCrypto backend).
 //!
 //! Both rs-matter and Thread settings (fabrics, ACLs, dataset, network info) are
 //! persisted in two flash regions at the top of the 4 MiB flash:
@@ -49,13 +52,16 @@ use esp_println as _;
 esp_bootloader_esp_idf::esp_app_desc!();
 use embedded_storage_async::nor_flash::NorFlash as _;
 use esp_hal::{
-    aes::Aes,
+    clock::CpuClock,
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     rng::Rng,
     timer::timg::TimerGroup,
     uart::Uart,
 };
-use rs_matter::crypto::{Crypto, default_crypto};
+use esp32c6_leader::{CRYPTO, Crypto as ThreadCrypto};
+use rs_matter::crypto::Crypto;
+#[cfg(not(feature = "hw-crypto"))]
+use rs_matter::crypto::default_crypto;
 use rs_matter::dm::clusters::app::level_control::LevelControlHooks;
 use rs_matter::dm::clusters::app::on_off::{self, OnOffHooks, test::TestOnOffDeviceLogic};
 use rs_matter::dm::clusters::desc::{self, ClusterHandler as _};
@@ -69,15 +75,14 @@ use rs_matter::utils::cell::RefCell;
 use rs_matter::utils::init::InitMaybeUninit;
 use rs_matter::utils::sync::blocking::Mutex;
 use rs_matter::{Matter, clusters, devices};
-use rs_thread_core::crypto::soft::SoftCrypto;
 use rs_thread_core::settings::SettingsKey;
 use rs_thread_embassy::{Resources, RsThread};
-use rs_thread_esp::{EmbassyAlarm, EmbassyClock, EspCrypto, EspFlash, EspRadio, EspRng};
+use rs_thread_esp::{EmbassyAlarm, EmbassyClock, EspFlash, EspRadio, EspRng};
 use rs_thread_flash::{FlashWriter, Settings, Shared};
 use rs_thread_instance::{ExtAddress, Instance};
-use rs_thread_matter::driver::ThreadRunner;
 #[cfg(feature = "ble")]
 use rs_thread_matter::driver::ThreadCoexRunner;
+use rs_thread_matter::driver::ThreadRunner;
 use rs_thread_matter::flash_kv::FlashKv;
 use rs_thread_platform::{Radio, SettingsStore};
 use static_cell::StaticCell;
@@ -107,7 +112,7 @@ const BUMP: usize = if cfg!(feature = "ble") {
     28 * 1024
 };
 
-type Res = Resources<NoopRawMutex, EmbassyClock, Settings<'static, 1536, 16>, SoftCrypto, EspRng>;
+type Res = Resources<NoopRawMutex, EmbassyClock, Settings<'static, 1536, 16>, ThreadCrypto, EspRng>;
 static RES: StaticCell<Res> = StaticCell::new();
 
 type LightStack = MatterStack<'static, BUMP, ThreadNetworks>;
@@ -236,17 +241,22 @@ fn ext_address(rng: &mut impl rand_core::Rng) -> ExtAddress {
 #[esp_rtos::main]
 async fn main(_spawner: Spawner) {
     // --- ESP32-C6 peripheral init ---
-    let p = esp_hal::init(esp_hal::Config::default());
+    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     esp_alloc::heap_allocator!(size: HEAP_SIZE);
 
     // esp-rtos: scheduler tick on TIMG0, embassy-time driver on top of it.
     let timg0 = TimerGroup::new(p.TIMG0);
     esp_rtos::start(timg0.timer0, p.FROM_CPU_INTR0);
 
-    // Hardware AES-128 for EspCrypto.  The Thread stack uses SoftCrypto for
-    // now; EspCrypto is here for future wiring (Phase 17e) and rs-matter may
-    // use it via its own crypto interface once that is exposed.
-    EspCrypto::init(Aes::new(p.AES));
+    // Hardware AES-128 / SHA-256 for the Thread stack and rs-matter
+    // (`hw-crypto`); must run before the `Instance` is created. The ECC block
+    // only verifies ECDSA signatures (public operands).
+    #[cfg(feature = "hw-crypto")]
+    rs_thread_esp::EspCrypto::init(
+        esp_hal::aes::Aes::new(p.AES),
+        esp_hal::sha::Sha::new(p.SHA),
+        esp_hal::ecc::Ecc::new(p.ECC, Default::default()),
+    );
 
     // 802.15.4 radio.
     let ieee = p.IEEE802154;
@@ -315,7 +325,7 @@ async fn main(_spawner: Spawner) {
     let config = rs_thread_instance::Config::end_device(ext, caps);
 
     let res: &'static Res = Resources::init(RES.uninit(), EmbassyClock, |slot| {
-        Instance::init(slot, config, THREAD_STORE.settings(), SoftCrypto, rng);
+        Instance::init(slot, config, THREAD_STORE.settings(), CRYPTO, rng);
     });
     let ot = RsThread::new(res);
     info!("stack peak after Thread init: some bytes");
@@ -330,6 +340,11 @@ async fn main(_spawner: Spawner) {
         FlashKv::new(&KV_IMAGE),
         KV_BUF.init(Mutex::new(RefCell::new([0u8; 2048]))),
     ));
+    // rs-matter's crypto: hardware SHA-256 / HMAC / AES-CCM and ECDSA
+    // verification (public operands only) with `hw-crypto`.
+    #[cfg(feature = "hw-crypto")]
+    let crypto = rs_thread_esp::matter::EspMatterCrypto::new(rng2, DAC_PRIVKEY);
+    #[cfg(not(feature = "hw-crypto"))]
     let crypto = default_crypto(rng2, DAC_PRIVKEY);
     let mut rand = crypto.rand().unwrap();
     let logic: &'static LightLogic = LOGIC_CELL.init(LightLogic::new(led));

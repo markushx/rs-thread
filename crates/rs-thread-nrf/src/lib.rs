@@ -83,7 +83,8 @@
 //!
 //! Feature `hw-aes` adds `NrfCrypto` / `NrfAes128`: AES-128 on the ECB
 //! peripheral (a CCM\* of a 127-byte frame takes about 1.9 ms in software on
-//! the nRF52840), SHA-256, HMAC, ECDSA and P-256 stay in software.
+//! the nRF52840), SHA-256, HMAC, ECDSA and P-256 stay in software (details
+//! below).
 //! `NrfCrypto` implements `rs_thread_instance::InstanceCrypto`, which is why
 //! the feature pulls in `rs-thread-instance`. The ECB peripheral is one set of
 //! registers with several users, so the access path matters:
@@ -131,8 +132,38 @@
 //!   MPSL (a thread-mode block would race with the driver and the
 //!   SoftDevice Controller in the radio ISR), so `hw-aes` never does.
 //!
-//! The key is copied to the stack for every block and zeroized afterwards,
-//! `NrfAes128` zeroizes its copy on drop.
+//! - **`ERRORECB`.** The peripheral raises it when a block is aborted (another
+//!   user started a job). On the MPSL path MPSL restarts the block itself and
+//!   the call has no error return. On the PAC path `NrfAes128` stops and
+//!   restarts the block up to 8 times and then panics: a block is never
+//!   skipped, and an unencrypted frame is never returned.
+//!
+//! What stays in software: SHA-256, HMAC, AES-CMAC key schedule driver, ECDSA
+//! and P-256 (EC-JPAKE, PASE / CASE). The nRF52840 CryptoCell CC310 is not
+//! used: it has no public register documentation and no Rust driver, and
+//! Nordic's `nrf_cc310_mbedcrypto` is closed source under the Nordic licence;
+//! whether to add it for P-256 (about 300 ms per multiplication in software)
+//! is an open decision, kept in PLAN Phase 18.
+//!
+//! Key handling: the ECB peripheral has no key register, it reads the key from
+//! a RAM job structure. The PAC path zeroizes that structure and the stack
+//! copy of the key after each block; the MPSL path zeroizes the output and the
+//! caller's key copy (MPSL's own copy is closed source and was not
+//! inspected). `NrfAes128` keeps its key for the life of the handle and
+//! zeroizes it on drop.
+//!
+//! Hardware result (nRF52840 DK, 2026-12-08, `radio-nrf802154`, MPSL path):
+//! BLE commissioning of `nrf52840-light` (8 runs, `hw-crypto` and software
+//! alternating) with the SoftDevice Controller, the 802.15.4 driver and
+//! `NrfAes128` sharing the ECB: every run commissioned and toggled, no errors.
+//! The `node` leader firmware ran 30 min against an OpenThread border router
+//! (357 / 357 pings, 869 frames received, 0 security errors, 0 retries) and
+//! 8 min against the ESP32-C6 leader (`EspCrypto`, 0 security errors).
+//! `cryptobench` (AES block 19 µs against 93 µs in software, CCM\* of a
+//! 127-byte frame 551 µs against 1.89 ms) and the commissioning times are in
+//! `docs/memory-budget.md`; hardware AES does not change the commissioning time
+//! because P-256 dominates it. To run the benchmark see
+//! `docs/esp32c6-hardware.md` ("Running `cryptobench`").
 //!
 //! # Licensing
 //!
