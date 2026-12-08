@@ -601,6 +601,49 @@ mod tests {
     }
 
     #[test]
+    fn full_buffer_set_skips_buffering_like_ot() {
+        // OT: when no message can be cloned (pool exhausted) the datagram is
+        // still accepted and recorded in the seed set, only the
+        // retransmission is lost.
+        let mut m = Mpl::<35, 2>::new();
+        let mut rng = Script(std::vec![0], 0);
+        let go = |m: &mut Mpl<35, 2>, rng: &mut Script, seed: u16, seq: u8| {
+            rx(
+                m,
+                Instant::ZERO,
+                rng,
+                Role::Router,
+                Origin::ThreadNetif,
+                &opt(seed, seq),
+                &src(seed),
+                &dgram(),
+            )
+        };
+        assert_eq!(go(&mut m, &mut rng, 1, 1), Ok(true));
+        assert_eq!(go(&mut m, &mut rng, 1, 2), Ok(true));
+        assert_eq!(m.buffered_count(), 2);
+        // Third fresh message: accepted, seed recorded, not buffered.
+        assert_eq!(go(&mut m, &mut rng, 1, 3), Ok(true));
+        assert_eq!(m.buffered_count(), 2);
+        assert_eq!(m.seed_count(), 3);
+        assert_eq!(go(&mut m, &mut rng, 1, 3), Err(Error::Drop));
+        // Draining the two buffered messages frees the slots again.
+        let mut out = [0u8; 1280];
+        let mut n = 0;
+        for ms in 0..200 {
+            let t = Instant::ZERO.saturating_add(Duration::from_millis(ms));
+            while m.poll(t, &mut rng, Role::Router, &mut out).is_some() {
+                n += 1;
+            }
+        }
+        // Two messages, two transmissions each.
+        assert_eq!(n, 4);
+        assert_eq!(m.buffered_count(), 0);
+        assert_eq!(go(&mut m, &mut rng, 1, 4), Ok(true));
+        assert_eq!(m.buffered_count(), 1);
+    }
+
+    #[test]
     fn serial_numbers() {
         assert!(serial_less(1, 2));
         assert!(!serial_less(2, 1));

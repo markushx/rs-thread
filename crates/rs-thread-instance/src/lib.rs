@@ -113,6 +113,8 @@ mod datapath;
 #[cfg(feature = "border-router")]
 mod dhcp6;
 mod diag;
+#[cfg(feature = "dns-client")]
+mod dns_results;
 mod dns_srp;
 #[cfg(feature = "history-tracker")]
 pub mod history;

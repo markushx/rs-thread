@@ -40,7 +40,19 @@ pub const INDIRECT_POOL_BLOCKS: usize = if cfg!(feature = "ftd") { 16 } else { 0
 /// Entries of the MPL seed set (duplicate detection; every node).
 pub const MPL_SEEDS: usize = 35;
 /// Buffered messages of MPL forwarding (retransmissions; routers only).
-pub const MPL_BUFS: usize = if cfg!(feature = "ftd") { 4 } else { 0 };
+///
+/// Each slot holds a whole datagram (1.3 kB, 2 kB with
+/// `ip6-fragmentation`). OpenThread buffers as many clones as its shared
+/// message pool allows; here the count is fixed. A message that finds no
+/// free slot is still forwarded once, but not retransmitted (what OT does
+/// when `Message::Clone` fails with `NoBufs`). Two slots cover the usual
+/// burst of one or two multicasts inside the 64 ms retransmission window.
+pub const MPL_BUFS: usize = if cfg!(feature = "ftd") { 2 } else { 0 };
+
+/// Bytes of the queue of completed DNS queries (variable-length encoded:
+/// an address result takes about 40 bytes, a service about 150, a
+/// record-query response up to 520).
+pub const DNS_RESULT_BYTES: usize = 768;
 
 /// Network Data capacity in bytes.
 pub const NETDATA_LEN: usize = 512;
