@@ -13,16 +13,34 @@
 //! right after `CommissioningComplete`, when rs-matter closes the window.
 //! Between windows the controller idles (no advertising, no connection).
 //!
+//! Dropping the host does not reach the controller either: a BLE connection
+//! (and advertising) it set up stays alive in the controller. That is harmless
+//! when the commissioner closes the connection itself (concurrent
+//! commissioning, at `CommissioningComplete`), but in non-concurrent
+//! commissioning the BLE phase ends while chip-tool keeps the connection open,
+//! so [`NonConcurrent`] resets the controller (HCI Reset) at the end of each
+//! BLE phase.
+//!
 //! The structure follows `EspBleGatt` of `rs-matter-embassy`
 //! (`src/wireless/esp_ble.rs`, MIT OR Apache-2.0).
 
+#[cfg(feature = "ble-non-concurrent")]
+use bt_hci::ControllerToHostPacket;
+#[cfg(feature = "ble-non-concurrent")]
+use bt_hci::cmd::controller_baseband::Reset;
 use bt_hci::controller::ExternalController;
 use bt_hci::transport::{PacketToController, PacketToHost, Transport};
 use defmt::{info, warn};
+#[cfg(feature = "ble-non-concurrent")]
+use embassy_sync::once_lock::OnceLock;
+#[cfg(feature = "ble-non-concurrent")]
+use embassy_time::{Duration, with_timeout};
 use esp_hal::peripherals::BT;
 use esp_radio::ble::controller::BleConnector;
 use rs_matter::error::{Error, ErrorCode};
 use rs_matter::stack::ble::GattPeripheral;
+#[cfg(feature = "ble-non-concurrent")]
+use rs_matter::stack::wireless::{GattDriver, GattTask, ThreadDriver, ThreadTask};
 use rs_matter::transport::network::btp::{AdvData, Btp};
 use rs_thread_matter::ble::{TroubleBtpGattContext, TroubleBtpGattPeripheral};
 use static_cell::StaticCell;
@@ -31,6 +49,10 @@ use static_cell::StaticCell;
 const SLOTS: usize = 20;
 
 static CONNECTOR: StaticCell<BleConnector<'static>> = StaticCell::new();
+
+/// The controller once it is up, for [`stop_controller`].
+#[cfg(feature = "ble-non-concurrent")]
+static ACTIVE: OnceLock<SharedConnector> = OnceLock::new();
 
 /// The long-lived controller, shared with the per-window host.
 #[derive(Clone, Copy)]
@@ -82,6 +104,8 @@ impl<R> EspBleGatt<R> {
         })?;
         let c = SharedConnector(CONNECTOR.init(connector));
         self.connector = Some(c);
+        #[cfg(feature = "ble-non-concurrent")]
+        let _ = ACTIVE.init(c);
         info!("BLE: controller up");
         Ok(c)
     }
@@ -103,5 +127,63 @@ where
         let r = peripheral.run(btp, service_name, service_adv).await;
         info!("BLE: host down (controller kept)");
         r
+    }
+}
+
+/// Reset the BLE controller (if it is up): drops its connection and stops
+/// advertising, so that BLE no longer takes radio time from 802.15.4. The
+/// controller stays powered (see the module docs). The events it answers
+/// with are read and discarded here; the next host resets it again anyway.
+#[cfg(feature = "ble-non-concurrent")]
+async fn stop_controller() {
+    let Some(c) = ACTIVE.try_get().copied() else {
+        return;
+    };
+    if let Err(e) = c.write(&Reset::new()).await {
+        warn!("BLE: controller reset failed: {}", defmt::Debug2Format(&e));
+        return;
+    }
+    let mut buf = [0u8; 259];
+    let mut drained = 0;
+    while let Ok(Ok(_)) = with_timeout(
+        Duration::from_millis(50),
+        c.read::<ControllerToHostPacket>(&mut buf),
+    )
+    .await
+    {
+        drained += 1;
+    }
+    info!("BLE: controller reset ({} events drained)", drained);
+}
+
+/// Non-concurrent commissioning with the kept controller: the driver `W`
+/// (a `ThreadCoexRunner`), with the BLE controller reset after each BLE phase.
+#[cfg(feature = "ble-non-concurrent")]
+pub struct NonConcurrent<W>(pub W);
+
+#[cfg(feature = "ble-non-concurrent")]
+impl<W: GattDriver> GattDriver for NonConcurrent<W> {
+    async fn run<T>(&mut self, task: T) -> Result<(), Error>
+    where
+        T: GattTask,
+    {
+        let r = GattDriver::run(&mut self.0, task).await;
+        stop_controller().await;
+        r
+    }
+}
+
+#[cfg(feature = "ble-non-concurrent")]
+impl<W: ThreadDriver> ThreadDriver for NonConcurrent<W> {
+    type NetCtl<'t>
+        = W::NetCtl<'t>
+    where
+        Self: 't;
+
+    async fn run<T>(&mut self, task: T) -> Result<(), Error>
+    where
+        T: ThreadTask,
+    {
+        ThreadDriver::run(&mut self.0, task).await
     }
 }

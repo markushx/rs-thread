@@ -79,7 +79,7 @@ esp-rtos 0.4 and esp-radio 1.0.0-beta.1 (802.15.4 and BLE); target
 
 ```sh
 cd examples/esp32c6-light
-cargo build --release --no-default-features --features ble,log-serial
+cargo build --release --no-default-features --features ble,ble-non-concurrent,hw-crypto,log-serial
 espflash flash --chip esp32c6 --port /dev/cu.usbmodem<ESP> --non-interactive \
   --monitor --log-format defmt <target-dir>/riscv32imac-unknown-none-elf/release/esp32c6-light
 ```
