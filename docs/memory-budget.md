@@ -368,5 +368,34 @@ Observations:
 - P-256 dominates commissioning: a Thread Joiner's EC-JPAKE handshake is about
   3.7 s of curve arithmetic on the nRF52840 (2 s on the C6). Matter PASE / CASE
   use rs-matter's own RustCrypto P-256, which has the same cost per multiplication.
-- PASE / CASE durations of a BLE commissioning run are not measured yet (the
-  border router's RCP was not attached for this run).
+- PASE / CASE durations: see the next section.
+
+## Commissioning time, hardware vs software crypto
+
+BLE commissioning with chip-tool (`pairing code-thread`) through the OTBR,
+2026-12-08. Each run erases the flash, flashes the light and uses a fresh node
+ID; `hw` and `sw` builds alternate. Times come from chip-tool's log
+timestamps. "Total" runs from Bluetooth on to "Commissioning complete". Medians:
+
+| Phase | ESP32-C6 HW (5) | ESP32-C6 SW (5) | nRF52840 HW (4) | nRF52840 SW (4) |
+|---|---:|---:|---:|---:|
+| PASE | 1.29 s | 1.29 s | 3.07 s | 3.09 s |
+| Sigma1 → Sigma2 (answered Sigma1) | 0.76 s | 0.73 s | 1.44 s | 1.45 s |
+| Sigma3 → complete | 0.69 s | 1.09 s | 1.53 s | 1.56 s |
+| PASE → first Sigma1 | 4.7 s | 5.0 s | 8.9 s | 9.0 s |
+| Total, no Sigma1 lost | 9.1 s | 10.7 s | 16.4 s | 16.3 s |
+| Runs with the first Sigma1 lost | 0 / 5 | 2 / 5 | 2 / 4 | 3 / 4 |
+
+- PASE (SPAKE2+) uses secret scalars and stays in software in both builds.
+  The nRF52840 takes 3.1 s for it against 1.3 s on the C6 at 160 MHz.
+- The only crypto gain is the ECDSA certificate-chain verification after
+  Sigma3 on the C6's ECC block: about 0.4 s. On the nRF52840 only AES moved
+  to hardware, and the times are equal.
+- A lost first Sigma1 costs about 18 s each time (chip-tool's 13 s timeout plus
+  the retry). It happens with both crypto builds on both boards, so it is
+  unrelated to crypto. It dominates the commissioning time.
+- PASE → first Sigma1 is Thread attach, SRP registration and the commissioner's
+  DNS-SD lookup.
+- Flash / RAM of the light firmwares: ESP32-C6 hardware build 1,335,044 B vs
+  software 1,336,890 B (−1.8 KB), RAM +24 B; nRF52840 899,152 B vs 899,044 B
+  (+108 B), RAM unchanged.
