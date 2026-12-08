@@ -93,7 +93,13 @@ fuzz_target!(|data: &[u8]| {
         let mut rng = FixedRng(0x5eed ^ u64::from(sel));
         let now = Instant::from_secs(10);
         let started = match kind {
-            0 => c.browse(now, &mut rng, &mut ctx, "_matter._tcp.default.service.arpa", None),
+            0 => c.browse(
+                now,
+                &mut rng,
+                &mut ctx,
+                "_matter._tcp.default.service.arpa",
+                None,
+            ),
             1 => c.resolve_service(
                 now,
                 &mut rng,

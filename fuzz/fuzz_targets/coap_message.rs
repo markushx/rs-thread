@@ -25,7 +25,7 @@ fuzz_target!(|data: &[u8]| {
     let _ = m.uri_path(&mut path);
     let _ = m.uri_path_is("a/as");
 
-    let mut out = [0u8; 2048];
+    let mut out = vec![0u8; data.len() + 16];
     let n = m.encode(&mut out).expect("a parsed message re-encodes");
     let m2 = Message::parse(&out[..n]).expect("re-encoded message parses");
     assert_eq!(m, m2);

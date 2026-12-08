@@ -6,7 +6,9 @@
 
 use libfuzzer_sys::fuzz_target;
 use rs_thread_core::crypto::SoftCrypto;
-use rs_thread_core::crypto::ecjpake::{EcJpake, ROUND_ONE_MAX_LEN, ROUND_TWO_MAX_LEN, Role, SoftP256};
+use rs_thread_core::crypto::ecjpake::{
+    EcJpake, ROUND_ONE_MAX_LEN, ROUND_TWO_MAX_LEN, Role, SoftP256,
+};
 use rs_thread_fuzz::{FixedRng, mutate};
 
 const PW: &[u8] = b"J01NME";
@@ -15,7 +17,11 @@ fuzz_target!(|data: &[u8]| {
     let Some((&mode, data)) = data.split_first() else {
         return;
     };
-    let role = if mode & 2 == 0 { Role::Client } else { Role::Server };
+    let role = if mode & 2 == 0 {
+        Role::Client
+    } else {
+        Role::Server
+    };
     let crypto = SoftCrypto;
     let mut rng = FixedRng(0xfeed_beef ^ u64::from(mode));
     let mut me = EcJpake::new(SoftP256, role, PW).unwrap();

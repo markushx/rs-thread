@@ -17,7 +17,9 @@ use rs_thread_fuzz::{FixedRng, mutate};
 type Dtls = Session<SoftCrypto, SoftP256>;
 
 const PSKD: &[u8] = b"J01NME";
-const CLIENT_ID: &[u8] = &[0xfe, 0x80, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0x4d, 0x4c];
+const CLIENT_ID: &[u8] = &[
+    0xfe, 0x80, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0x4d, 0x4c,
+];
 
 fn drain(s: &mut Dtls) -> Vec<Vec<u8>> {
     let mut v = Vec::new();

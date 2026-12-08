@@ -125,7 +125,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` not planned
   - [x] MeshCoP and Network Data handlers (`/a/sd`, `/c/*`, `/n/*`) wired in `rs-thread-instance/src/tmf.rs`
 - [x] Phase 5b: DTLS 1.2 + EC-JPAKE (CoAPS for commissioning, ADR 0001): `rs_thread_core::crypto::ecjpake` (feature `ecjpake`, RustCrypto `p256`, all mbedTLS self-test vectors), crate `rs-thread-dtls` (sans-IO DTLS 1.2, `TLS_ECJPAKE_WITH_AES_128_CCM_8` only, client + server, cookies, retransmission, fragmentation, KEK) and `rs_thread_dtls::coaps::Coaps` behind `rs_thread_coap::endpoint::SecureTransport`; manually interop-tested against mbedTLS 3.6.0 `ssl_server2`/`ssl_client2`
   - [ ] Automated differential/interop handshakes against `openthread-sys` / mbedTLS (Joiner and Commissioner, both roles, lossy links) (Phase 11)
-  - [ ] Fuzz the record/handshake parsers and the EC-JPAKE readers (Phase 11)
+  - [x] Fuzz the record/handshake parsers and the EC-JPAKE readers (Phase 11): `fuzz/` targets `dtls_record`, `dtls_session` (raw datagrams and a handshake with mutated datagrams) and `ecjpake_reader` (raw and mutated valid peer messages); 60 s each, no crash or hang found
   - [ ] Security review of the EC-JPAKE/DTLS code before M4 (ADR 0001); include the commissioning decisions listed under Phase 8b
   - [x] Wire into MeshCoP Joiner / Commissioner / Border Agent (relay, connection-attempt limits, guard times) (Phase 8b; the roles own `rs_thread_dtls::Session` directly via `rs_thread_meshcop::secure`)
     - [x] ePSKc (Thread 1.4 ephemeral PSKc on the Border Agent) (Phase 9: `epskc`, second Border Agent listener)
@@ -328,7 +328,7 @@ Security-relevant decisions for the review before M4:
 - [x] Port OT C++ unit-test vectors (`tests/unit/*.cpp`: mac frame, lowpan, mle, crypto, dataset, network data, coap) into Rust `#[test]`s (inventory and status per test in `docs/ot-unit-test-port.md`; the rest is OT-internal framework, IPv4/NAT64, Spinel/HDLC and platform tests with no rs-thread counterpart)
 - [x] Differential tests: same input to `openthread-sys` (FFI) and Rust impl, compare outputs (codecs, crypto, KDF): `crates/rs-thread-difftest` (feature `ot`; C++ shim `tools/openthread-sys/shim/diff_shim.cpp`, feature `diff-shim`) compares crypto / KDF, 6LoWPAN, MAC frames, MeshCoP datasets, Network Data and MLE TLV lookup with seeded random inputs; skipped without the feature; coverage and findings in `docs/differential-tests.md`, deviations in `RSTHREAD-OPENTHREAD-DIFFERENCES.md`; five rs-thread defects found and fixed
 - [ ] OTNS (OpenThread Network Simulator) integration for large-topology/visual testing
-- [ ] Fuzzing (`cargo fuzz`) for all parsers (MAC, 6LoWPAN, MLE TLVs, CoAP, MeshCoP TLVs)
+- [x] Fuzzing (`cargo fuzz`) for all parsers (MAC, 6LoWPAN, MLE TLVs, CoAP, MeshCoP TLVs): standalone `fuzz/` crate (`fuzz/README.md`), targets `mac_frame`, `lowpan`, `mle_tlv`, `coap_message`, `meshcop_dataset`, `netdata`, `dns_wire`, `srp_server`, `dtls_record`, `dtls_session`, `ecjpake_reader`; 60 s each (1.1 to 8.4 M executions, 4 K for the two crypto-heavy ones), no parser crash or hang found; `.github/workflows/fuzz.yml` runs them weekly / on demand for 30 s each
 - [x] Track cert test pass-rate in `docs/test-status.md`
 
 ## Phase 12 – Embedded targets
@@ -368,6 +368,7 @@ Security-relevant decisions for the review before M4:
 - [ ] Cross-check rs-thread against OpenThread
 - [ ] Cross-check rs-thread against Thread specification
 - [ ] Security review (key handling, frame counters, replay protection). Items the `Instance` adds for the review:
+  - the `fuzz/` harness (parsers, DTLS session, EC-JPAKE readers) and its results are input to the review; longer runs and a seeded corpus (valid SRP updates, captured handshakes) are still to do
   - link-layer replay protection for received data frames is `Mle::check_link_frame`, called by the `Instance` before the forwarder for every secured frame (key ID mode 1) from a known neighbor; frames from unknown sources pass, key ID mode 2 frames are not checked; key ID mode 0 frames are checked per KEK (counter above the last accepted one) and accepted only from the peer of the running Joiner Entrust exchange
   - the unsecure-port filter in `Instance::unsecure_allowed` (datagrams without link security only for UDP to the MLE port and the ports of `add_unsecure_port`)
   - the TX path secures every frame with its `LinkSecurity` class at the MAC (level 5; key ID mode 1, mode 0 for the Joiner Entrust, mode 2 for MLE Announce) through the key manager; the key sequence rotation poll (`KeyManager::poll`) result reaches MLE through `KeyManager::key_epoch` (the MLE frame counter restarts on every key switch, as OT `SetCurrentKeySequence`)
