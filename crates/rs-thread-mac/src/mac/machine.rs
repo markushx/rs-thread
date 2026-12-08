@@ -229,6 +229,8 @@ pub struct Mac<
     const POLLQ: usize = POLL_REQUEST_QUEUE_LEN,
     const NBQ: usize = NEIGHBOR_MAP_LEN,
     const CSLQ: usize = CSL_CHILD_LEN,
+    const PSUB: usize = ENH_ACK_PROBING_LEN,
+    const PINI: usize = ENH_ACK_PROBING_LEN,
 > {
     caps: RadioCaps,
     needs: SoftMacNeeds,
@@ -282,9 +284,9 @@ pub struct Mac<
     #[cfg(feature = "csl")]
     csl_dirty: bool,
     #[cfg(feature = "link-metrics")]
-    probe_subject: ProbeTable<ENH_ACK_PROBING_LEN>,
+    probe_subject: ProbeTable<PSUB>,
     #[cfg(feature = "link-metrics")]
-    probe_initiator: ProbeTable<ENH_ACK_PROBING_LEN>,
+    probe_initiator: ProbeTable<PINI>,
     /// SFD time for the frame the next `start_frame` creates (CSL tx).
     #[cfg(feature = "csl")]
     next_tx_timed: Option<u64>,
@@ -299,7 +301,9 @@ impl<
     const POLLQ: usize,
     const NBQ: usize,
     const CSLQ: usize,
-> core::fmt::Debug for Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ>
+    const PSUB: usize,
+    const PINI: usize,
+> core::fmt::Debug for Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ, PSUB, PINI>
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Mac")
@@ -356,7 +360,9 @@ impl<
     const POLLQ: usize,
     const NBQ: usize,
     const CSLQ: usize,
-> Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ>
+    const PSUB: usize,
+    const PINI: usize,
+> Mac<S, G, TXQ, IND, EVQ, POLLQ, NBQ, CSLQ, PSUB, PINI>
 {
     /// A MAC with explicit queue capacities (const generics: direct
     /// transmit queue `TXQ`, indirect queue `IND`, upward events `EVQ`,

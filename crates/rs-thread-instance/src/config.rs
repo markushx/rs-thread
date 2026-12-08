@@ -91,6 +91,23 @@ pub const MAC_NEIGHBORS: usize = if cfg!(feature = "ftd") {
 } else {
     4
 };
+/// Enhanced-ACK probing, subject side: one entry per initiator. OT sizes the
+/// subject table with `OPENTHREAD_CONFIG_MLE_LINK_METRICS_MAX_SERIES_SUPPORTED`
+/// (default `MLE_MAX_CHILDREN`) on an FTD and
+/// `OPENTHREAD_CONFIG_MLE_LINK_METRICS_SERIES_MTD` (2) on an MTD. Zero without
+/// `link-metrics`.
+pub const MAC_PROBE_SUBJECTS: usize = if cfg!(feature = "link-metrics") {
+    if cfg!(feature = "ftd") { CHILDREN } else { 2 }
+} else {
+    0
+};
+/// Enhanced-ACK probing, initiator side: one entry per probed neighbor (the
+/// children of an FTD, the parent of an MTD). Zero without `link-metrics`.
+pub const MAC_PROBE_INITIATORS: usize = if cfg!(feature = "link-metrics") {
+    if cfg!(feature = "ftd") { CHILDREN } else { 1 }
+} else {
+    0
+};
 /// CSL children of the MAC (parent side): zero when CSL is disabled so the
 /// parent-side CSL tracking table is compiled away entirely.
 pub const MAC_CSL_CHILDREN: usize = if cfg!(all(feature = "ftd", feature = "csl")) {
