@@ -597,7 +597,7 @@ fn keeps_the_host_name_on_a_service_name_conflict() {
                 );
                 let check = async {
                     // The conflict is answered, and the host (alone) registers.
-                    while !(reg.borrow().conflicts >= 1 && !reg.borrow().host.is_empty()) {
+                    while reg.borrow().conflicts < 1 || reg.borrow().host.is_empty() {
                         ots[1].wait_changed().await;
                     }
                     assert!(reg.borrow().instance("").is_none());
