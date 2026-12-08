@@ -17,7 +17,9 @@ use rs_matter::error::{Error, ErrorCode};
 use rs_matter::stack::ble::GattPeripheral;
 use rs_matter::stack::mdns::Mdns;
 use rs_matter::stack::net::NetStack;
-use rs_matter::stack::wireless::{ThreadCoexDriver, ThreadCoexTask, ThreadDriver, ThreadTask};
+use rs_matter::stack::wireless::{
+    GattDriver, GattTask, ThreadCoexDriver, ThreadCoexTask, ThreadDriver, ThreadTask,
+};
 use rs_matter::transport::network::btp::{AdvData, Btp};
 use rs_matter::utils::timers::{Duration as TDuration, Timer};
 use rs_thread_core::settings::SettingsKey;
@@ -92,6 +94,33 @@ struct BleThenConnect<'x> {
     inner: ConnectTask<'x>,
     disabled_before: &'x Cell<bool>,
     ot: Ot<'x, 'x>,
+}
+
+/// The BLE phase of non-concurrent commissioning: the peripheral runs alone
+/// for a while (the commissioner's `ConnectNetwork`), then the phase ends.
+struct BleOnly<'x> {
+    ot: Ot<'x, 'x>,
+    disabled_during: &'x Cell<bool>,
+}
+
+impl GattTask for BleOnly<'_> {
+    async fn run<P>(&mut self, mut peripheral: P) -> Result<(), Error>
+    where
+        P: GattPeripheral,
+    {
+        let btp = Btp::new();
+        let adv = AdvData::new(&rs_matter::dm::devices::test::TEST_DEV_DET, 3840);
+        let ble = peripheral.run(&btp, "BT", &adv);
+        let phase = async {
+            Timer::after(TDuration::from_secs(5)).await;
+            self.disabled_during.set(self.ot.role() == Role::Disabled);
+            Ok(())
+        };
+        match select(ble, phase).await {
+            Either::First(r) => r,
+            Either::Second(r) => r,
+        }
+    }
 }
 
 impl ThreadCoexTask for BleThenConnect<'_> {
@@ -169,7 +198,7 @@ fn coex_runner_attaches_on_connect_while_ble_runs() {
     let tasks = vec![
         run_task(ots0, &air, 0, &clks[0], &pend[0]),
         Box::pin(async {
-            let _ = coex.run(task).await;
+            let _ = ThreadCoexDriver::run(&mut coex, task).await;
         }),
     ];
     drive(
@@ -313,6 +342,70 @@ fn settings_survive_a_restart() {
     );
     let more = kv.writes() - writes_before;
     assert!(more <= 3, "{more} writes after the restart");
+}
+
+#[test]
+fn coex_runner_commissions_non_concurrently() {
+    let _serial = serial();
+    let kv = MemKv::new();
+    let clks = [clock(), clock()];
+    let air = Air::new(2);
+    let pend = [Cell::new(None), Cell::new(None)];
+    let res0: Res<'_> = Res::new(instance(1), &clks[0]);
+    let ots0 = Ot::new(&res0);
+    let ds = make_dataset(ots0);
+    let tlvs = ds.as_bytes().to_vec();
+    start_with(ots0, &ds, true);
+    let res1: Res<'_> = Res::new(instance(2), &clks[1]);
+    let ot1 = Ot::new(&res1);
+    let joined = Cell::new(None);
+    let gatt_runs = Cell::new(0);
+    let disabled_during = Cell::new(false);
+    let now = || clks[1].now();
+    let runner = ThreadRunner::new(
+        ot1,
+        AirRadio { air: &air, id: 1 },
+        TestAlarm::new(&clks[1], &pend[1]),
+        &kv,
+    );
+    let mut coex = ThreadCoexRunner::new(runner, IdleGatt(&gatt_runs));
+    let tasks = vec![
+        run_task(ots0, &air, 0, &clks[0], &pend[0]),
+        Box::pin(async {
+            // BLE phase, then Thread phase, as `run_thread_no_coex` does.
+            let ble = BleOnly {
+                ot: ot1,
+                disabled_during: &disabled_during,
+            };
+            let _ = GattDriver::run(&mut coex, ble).await;
+            let thread = ConnectTask {
+                ds: &tlvs,
+                joined_at: &joined,
+                now: &now,
+            };
+            let _ = ThreadDriver::run(&mut coex, thread).await;
+        }),
+    ];
+    drive(
+        &[&clks[0], &clks[1]],
+        &[&pend[0], &pend[1]],
+        tasks,
+        async {
+            wait_role(ots0, Role::Leader).await;
+            while joined.get().is_none() {
+                Timer::after(TDuration::from_millis(100)).await;
+            }
+            Timer::after(TDuration::from_secs(5)).await;
+            assert!(matches!(ot1.role(), Role::Child | Role::Router));
+        },
+        limit(),
+    );
+    assert!(disabled_during.get(), "Thread stays off in the BLE phase");
+    assert_eq!(
+        gatt_runs.get(),
+        1,
+        "the BLE peripheral ran in the BLE phase"
+    );
 }
 
 #[test]

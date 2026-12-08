@@ -27,6 +27,7 @@ use core::ops::Deref;
 use core::pin::pin;
 
 use bt_hci::ControllerToHostPacket;
+use bt_hci::cmd::le::LeReadLocalSupportedFeatures;
 use bt_hci::cmd::{AsyncCmd, SyncCmd};
 use bt_hci::controller::{ControllerCmdAsync, ControllerCmdSync};
 use bt_hci::data::{AclPacket, IsoPacket, SyncPacket};
@@ -38,10 +39,11 @@ use rs_matter::transport::network::BtAddr;
 use rs_matter::transport::network::btp::{
     AdvData, Btp, C1_CHARACTERISTIC_UUID, C2_CHARACTERISTIC_UUID, MATTER_BLE_SERVICE_UUID16,
 };
-use rs_matter::utils::futures::{Coalesce, select};
+use rs_matter::utils::futures::{Coalesce, select, select3};
 use rs_matter::utils::init::{Init, init};
 use rs_matter::utils::storage::Vec;
 use rs_matter::utils::sync::{IfMutex, Notification};
+use rs_matter::utils::timers::{Duration, Timer};
 use trouble_host::att::{AttClient, AttReq, AttRsp};
 use trouble_host::prelude::*;
 use trouble_host::{self, BleHostError, HostResources};
@@ -50,7 +52,7 @@ use crate::fmt::{log_debug, log_info, log_warn};
 
 /// A newtype allowing to use a bt_hci `&Controller` as a `Controller`
 /// A workaround for:
-/// https://github.com/embassy-rs/bt-hci/issues/32
+/// <https://github.com/embassy-rs/bt-hci/issues/32>
 pub struct ControllerRef<'a, C>(&'a C);
 
 impl<'a, C> ControllerRef<'a, C> {
@@ -279,19 +281,44 @@ impl Default for TroubleBtpGattContext {
 pub struct TroubleBtpGattPeripheral<'a, R, C>
 where
     R: Rng + Copy,
-    C: Controller,
+    C: Controller + ControllerCmdSync<LeReadLocalSupportedFeatures>,
 {
     // TODO: Ideally this should be the controller itself, but this is not possible
     // until `bt-hci` is updated with `impl<C: Controller>` Controller for &C {}`
     ble_ctl: C,
     rand: Option<R>,
     context: &'a TroubleBtpGattContext,
+    conn_params: Option<RequestedConnParams>,
+}
+
+/// The delay after a connection is established before the peripheral asks
+/// for its preferred connection parameters (Zephyr's
+/// `BT_CONN_PARAM_UPDATE_TIMEOUT` as the Matter SDK sets it for nRF Connect).
+const CONN_PARAMS_UPDATE_DELAY: Duration = Duration::from_millis(1000);
+
+/// The BLE connection parameters a Matter device built with the nRF Connect
+/// SDK asks the commissioner for (the Matter SDK's Kconfig defaults:
+/// `BT_PERIPHERAL_PREF_MIN_INT` = `MAX_INT` = 36 × 1.25 ms, latency 0,
+/// `BT_PERIPHERAL_PREF_TIMEOUT` 5 s).
+///
+/// A longer connection interval leaves more of a shared radio to 802.15.4
+/// while the commissioning connection is open (BTP traffic is light: one
+/// exchange per Matter message).
+pub fn nrf_connect_conn_params() -> RequestedConnParams {
+    RequestedConnParams {
+        min_connection_interval: Duration::from_micros(45_000),
+        max_connection_interval: Duration::from_micros(45_000),
+        max_latency: 0,
+        min_event_length: Duration::from_micros(0),
+        max_event_length: Duration::from_micros(0),
+        supervision_timeout: Duration::from_millis(5000),
+    }
 }
 
 impl<'a, R, C> TroubleBtpGattPeripheral<'a, R, C>
 where
     R: Rng + Copy,
-    C: Controller,
+    C: Controller + ControllerCmdSync<LeReadLocalSupportedFeatures>,
 {
     /// Create a new instance.
     ///
@@ -302,7 +329,16 @@ where
             ble_ctl,
             rand,
             context,
+            conn_params: None,
         }
+    }
+
+    /// Ask the central for `params` one second after each connection is
+    /// established (by default the peripheral keeps what the central chose).
+    /// See [`nrf_connect_conn_params`].
+    pub fn with_conn_params(mut self, params: RequestedConnParams) -> Self {
+        self.conn_params = Some(params);
+        self
     }
 
     /// Run the GATT peripheral.
@@ -375,8 +411,10 @@ where
             service_name,
             service_adv_data,
             &server,
+            &stack,
             &mut peripheral,
-            ind_buf
+            ind_buf,
+            self.conn_params.as_ref(),
         ));
 
         select(&mut ble_task, &mut peripheral_task)
@@ -394,13 +432,16 @@ where
         }
     }
 
-    async fn run_peripheral(
+    #[allow(clippy::too_many_arguments)]
+    async fn run_peripheral<CC: Controller + ControllerCmdSync<LeReadLocalSupportedFeatures>>(
         btp: &Btp,
         service_name: &str,
         service_adv_data: &AdvData,
         server: &Server<'_>,
-        peripheral: &mut Peripheral<'_, impl Controller, DefaultPacketPool>,
+        stack: &Stack<'_, CC, DefaultPacketPool>,
+        peripheral: &mut Peripheral<'_, CC, DefaultPacketPool>,
         ind_buf: &mut [u8],
+        conn_params: Option<&RequestedConnParams>,
     ) -> Result<(), Error> {
         loop {
             let conn = Self::advertise(service_name, service_adv_data, peripheral)
@@ -411,15 +452,48 @@ where
                 .with_attribute_server(server.deref())
                 .map_err(to_matter_err)?;
 
+            let params = conn.raw().params();
+            log_info!(
+                "GATT: connection interval {} us, latency {}, timeout {} ms",
+                params.conn_interval.as_micros(),
+                params.peripheral_latency,
+                params.supervision_timeout.as_millis()
+            );
+
             btp.reset();
 
             let ind_ack = Notification::new();
 
             let events = Self::handle_events(server, &conn, &ind_ack, btp);
             let indications = Self::handle_indications(server, &conn, ind_buf, &ind_ack, btp);
+            let update = Self::request_conn_params(stack, &conn, conn_params);
 
-            select(events, indications).coalesce().await?;
+            select3(events, indications, update).coalesce().await?;
         }
+    }
+
+    /// Ask the central for `params` (if any) once the connection has settled,
+    /// then idle until the connection task ends.
+    async fn request_conn_params<
+        CC: Controller + ControllerCmdSync<LeReadLocalSupportedFeatures>,
+    >(
+        stack: &Stack<'_, CC, DefaultPacketPool>,
+        conn: &GattConnection<'_, '_, DefaultPacketPool>,
+        params: Option<&RequestedConnParams>,
+    ) -> Result<(), Error> {
+        if let Some(params) = params {
+            Timer::after(CONN_PARAMS_UPDATE_DELAY).await;
+            match conn.raw().update_connection_params(stack, params).await {
+                Ok(()) => log_info!(
+                    "GATT: connection parameters requested: interval {}-{} us, latency {}",
+                    params.min_connection_interval.as_micros(),
+                    params.max_connection_interval.as_micros(),
+                    params.max_latency
+                ),
+                Err(_) => log_warn!("GATT: connection parameter request failed"),
+            }
+        }
+        core::future::pending().await
     }
 
     /// Create an advertiser to use to connect to a BLE Central, and wait for it to connect.
@@ -482,6 +556,18 @@ where
                 GattConnectionEvent::Disconnected { reason } => {
                     log_info!("GATT: Disconnect: {:?}", reason);
                     break;
+                }
+                GattConnectionEvent::ConnectionParamsUpdated {
+                    conn_interval,
+                    peripheral_latency,
+                    supervision_timeout,
+                } => {
+                    log_info!(
+                        "GATT: connection interval now {} us, latency {}, timeout {} ms",
+                        conn_interval.as_micros(),
+                        peripheral_latency,
+                        supervision_timeout.as_millis()
+                    );
                 }
                 GattConnectionEvent::Gatt { event } => {
                     log_debug!("GATT: {:?}", event.payload());
@@ -599,7 +685,7 @@ where
 impl<R, C> GattPeripheral for TroubleBtpGattPeripheral<'_, R, C>
 where
     R: Rng + Copy,
-    C: Controller,
+    C: Controller + ControllerCmdSync<LeReadLocalSupportedFeatures>,
 {
     async fn run(
         &mut self,
