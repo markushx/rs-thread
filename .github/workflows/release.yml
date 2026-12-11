@@ -83,3 +83,100 @@ jobs:
         run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # Border-router host binaries, cross-compiled for Linux and macOS, then
+  # signed (cosign keyless / Sigstore) and attached to the GitHub release.
+  # rsthread-br-posix is pure Rust (no C deps), so each target needs only a
+  # linker; Windows is unsupported (the binary depends on the POSIX-only
+  # `nix` crate — see PLAN.md).
+  br-binaries:
+    name: BR binary (${{ matrix.target }})
+    needs: publish
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write   # upload release assets
+      id-token: write   # cosign keyless signing (OIDC)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-latest }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.95"
+          targets: ${{ matrix.target }}
+      - name: Cross linker (non-native Linux targets)
+        if: matrix.target == 'aarch64-unknown-linux-gnu' || matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          sudo apt-get update
+          case "${{ matrix.target }}" in
+            aarch64-unknown-linux-gnu) sudo apt-get install -y gcc-aarch64-linux-gnu ;;
+            x86_64-unknown-linux-musl) sudo apt-get install -y musl-tools ;;
+          esac
+      - name: Build
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: cargo build --release -p rsthread-br-posix --bin rsthread-br-posix --target ${{ matrix.target }}
+      - name: Stage asset
+        run: |
+          OUT="rsthread-br-posix-${{ matrix.target }}"
+          cp "target/${{ matrix.target }}/release/rsthread-br-posix" "$OUT"
+          if command -v sha256sum >/dev/null; then sha256sum "$OUT" > "$OUT.sha256"; else shasum -a 256 "$OUT" > "$OUT.sha256"; fi
+          echo "ASSET=$OUT" >> "$GITHUB_ENV"
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - name: Sign (cosign keyless)
+        run: cosign sign-blob --yes "$ASSET" --bundle "$ASSET.sigstore.json"
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sigstore.json" "$ASSET.sha256" --clobber
+
+  # nRF52840 RCP (Spinel radio co-processor) firmware. Built from the detached
+  # example package (its own .cargo/config.toml supplies the thumbv7em target,
+  # link.x and defmt flags), with the target dir redirected to a writable path;
+  # the ELF is converted to Intel HEX and signed. The nrf-802154-sys C driver
+  # builds cleanly on Linux (the llvm-ar shim is a macOS-only workaround).
+  firmware-rcp:
+    name: nRF52840 RCP firmware
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.95"
+          targets: thumbv7em-none-eabihf
+          components: llvm-tools
+      - name: C toolchain for nrf-802154-sys
+        run: sudo apt-get update && sudo apt-get install -y clang cmake
+      - run: cargo install cargo-binutils --locked
+      - name: Build + objcopy
+        run: |
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/fw"
+          ( cd examples/nrf52840-leader && cargo build --release --bin rcp )
+          ELF="$CARGO_TARGET_DIR/thumbv7em-none-eabihf/release/rcp"
+          rust-objcopy -O ihex "$ELF" nrf52840-rcp.hex
+          cp "$ELF" nrf52840-rcp.elf
+          sha256sum nrf52840-rcp.hex nrf52840-rcp.elf > nrf52840-rcp.sha256
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - name: Sign (cosign keyless)
+        run: |
+          cosign sign-blob --yes nrf52840-rcp.hex --bundle nrf52840-rcp.hex.sigstore.json
+          cosign sign-blob --yes nrf52840-rcp.elf --bundle nrf52840-rcp.elf.sigstore.json
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            nrf52840-rcp.hex nrf52840-rcp.hex.sigstore.json \
+            nrf52840-rcp.elf nrf52840-rcp.elf.sigstore.json \
+            nrf52840-rcp.sha256 --clobber

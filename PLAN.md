@@ -311,7 +311,8 @@ Security-relevant decisions for the review before M4:
 - [~] Spinel (`docs/spinel.md`): RCP mode (enables `ot-br-posix` interop); NCP not planned
   - [x] `rs-thread-spinel` (`no_std`, no alloc): HDLC-lite, Spinel data types, frame header and parsing, constants; unit tests with the OpenThread `test_hdlc` vectors
   - [x] RCP: any `Radio` behind the Spinel radio property set of `RadioSpinel` (`rs_thread_ncp::rcp::Rcp`; software frame retries and transmit security for radios without them); `rs-thread-rcp-sim` (stdio + OpenThread's real-time simulation radio); interop with the OpenThread posix host: network formed with the rs-thread RCP, an `ot-cli-ftd` joins, pings both ways, and the reverse (`crates/rs-thread-rcp-sim/tests/posix_host.rs`, `openthread-sys` feature `posix-host`); subset of OpenThread's `posix-*.exp` scripts
-  - [x] RCP firmware for the nRF52840 DK (`examples/nrf52840-leader --bin rcp`, builds: about 105 KB flash, 16 KB RAM)
+  - [x] RCP firmware for the nRF52840 DK (`examples/nrf52840-leader --bin rcp`, builds: about 105 KB flash, 16 KB RAM); built, signed (cosign keyless) and attached to GitHub releases as `nrf52840-rcp.hex` by `.github/workflows/release.yml`
+  - [ ] RCP firmware for the esp32c6: not yet implemented — only the nRF52840 has an `rcp` bin, so the release ships no esp32c6 RCP. Needs an `esp32c6` Spinel/RCP example bin before it can be built and released like the nRF one.
   - [ ] RCP, open: run on hardware (DK VCOM link, `ot-br-posix`), USB CDC transport for the Dongle, enhanced ACK probing (`RCP_ENH_ACK_PROBING`), CSL IE phase of CSL child frames and enhanced ACKs in the simulation RCP, coexistence, power tables, counters, multi-PAN
   - [-] NCP mode: not planned (user decision 2026-11-17: NCP is no longer used; OTBR uses RCP + posix host)
 
