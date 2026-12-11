@@ -34,6 +34,12 @@ rs-thread-core = { workspace = true }
 rs-thread-br = { workspace = true }
 rs-thread-ncp = { workspace = true, features = ["radio-spinel"] }
 embassy-sync = { workspace = true }
+# Host binary must provide the `critical-section` implementation that
+# embassy-sync / heapless need (the std Mutex-based impl). Without it the
+# binary only links as a side effect of whole-workspace feature unification,
+# so an isolated `cargo build -p rsthread-br-posix` (as the release workflow
+# does) fails with undefined `__critical_section_1_0_*` symbols.
+critical-section = { workspace = true, features = ["std"] }
 rand_core = { workspace = true }
 # OS entropy source for the instance RNG.
 getrandom = { version = "0.4", default-features = false }
