@@ -142,6 +142,12 @@ jobs:
   # link.x and defmt flags), with the target dir redirected to a writable path;
   # the ELF is converted to Intel HEX and signed. The nrf-802154-sys C driver
   # builds cleanly on Linux (the llvm-ar shim is a macOS-only workaround).
+  #
+  # Two variants: the DK build (UART Spinel over the J-Link VCOM, flashed with
+  # probe-rs) and the Dongle build (PCA10059, USB CDC-ACM Spinel, application
+  # linked at 0x1000 behind Nordic's USB Open Bootloader). The Dongle variant
+  # is additionally packaged as a Nordic DFU `.zip` (no SoftDevice, sd-req
+  # 0x00) for flashing with `nrfutil device program` / nRF Connect Programmer.
   firmware-rcp:
     name: nRF52840 RCP firmware
     needs: publish
@@ -161,17 +167,45 @@ jobs:
       - run: cargo install cargo-binutils --locked
       - name: Build + objcopy
         run: |
+          # DK variant (UART over VCOM).
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/fw"
-          ( cd examples/nrf52840-leader && cargo build --release --bin rcp )
+          ( cd examples/nrf52840-leader && cargo build --release --bin rcp --features rcp )
           ELF="$CARGO_TARGET_DIR/thumbv7em-none-eabihf/release/rcp"
           rust-objcopy -O ihex "$ELF" nrf52840-rcp.hex
           cp "$ELF" nrf52840-rcp.elf
-          sha256sum nrf52840-rcp.hex nrf52840-rcp.elf > nrf52840-rcp.sha256
+          # Dongle variant (USB CDC-ACM, app at 0x1000) in its own target dir.
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/fw-dongle"
+          ( cd examples/nrf52840-leader && cargo build --release --bin rcp --features rcp,dongle )
+          DONGLE_ELF="$CARGO_TARGET_DIR/thumbv7em-none-eabihf/release/rcp"
+          rust-objcopy -O ihex "$DONGLE_ELF" nrf52840-dongle-rcp.hex
+          cp "$DONGLE_ELF" nrf52840-dongle-rcp.elf
+      - name: nrfutil (DFU package generator)
+        run: |
+          curl -L -o nrfutil \
+            https://files.nordicsemi.com/artifactory/swtools/external/nrfutil/executables/x86_64-unknown-linux-gnu/nrfutil
+          chmod +x nrfutil
+          # Provides the legacy `pkg generate` subcommand (nrfutil < 7.0.0).
+          ./nrfutil install nrf5sdk-tools
+      - name: Dongle DFU package
+        run: |
+          # No SoftDevice (802.15.4-only RCP) -> --sd-req 0x00; nRF52 -> hw 52.
+          ./nrfutil nrf5sdk-tools pkg generate \
+            --hw-version 52 --sd-req 0x00 \
+            --application nrf52840-dongle-rcp.hex --application-version 1 \
+            nrf52840-dongle-rcp.zip
+      - name: Checksums
+        run: |
+          sha256sum \
+            nrf52840-rcp.hex nrf52840-rcp.elf \
+            nrf52840-dongle-rcp.hex nrf52840-dongle-rcp.elf nrf52840-dongle-rcp.zip \
+            > nrf52840-rcp.sha256
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
       - name: Sign (cosign keyless)
         run: |
           cosign sign-blob --yes nrf52840-rcp.hex --bundle nrf52840-rcp.hex.sigstore.json
           cosign sign-blob --yes nrf52840-rcp.elf --bundle nrf52840-rcp.elf.sigstore.json
+          cosign sign-blob --yes nrf52840-dongle-rcp.hex --bundle nrf52840-dongle-rcp.hex.sigstore.json
+          cosign sign-blob --yes nrf52840-dongle-rcp.zip --bundle nrf52840-dongle-rcp.zip.sigstore.json
       - name: Upload to release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -179,4 +213,6 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" \
             nrf52840-rcp.hex nrf52840-rcp.hex.sigstore.json \
             nrf52840-rcp.elf nrf52840-rcp.elf.sigstore.json \
+            nrf52840-dongle-rcp.hex nrf52840-dongle-rcp.hex.sigstore.json \
+            nrf52840-dongle-rcp.zip nrf52840-dongle-rcp.zip.sigstore.json \
             nrf52840-rcp.sha256 --clobber
