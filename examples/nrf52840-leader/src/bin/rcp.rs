@@ -99,7 +99,7 @@ mod link {
     }
 
     /// Bring up the VCOM UARTE Spinel link.
-    pub fn open(_spawner: &Spawner, board: Board) -> (nrf52840_leader::Radio<'static>, Uart) {
+    pub async fn open(_spawner: &Spawner, board: Board) -> (nrf52840_leader::Radio<'static>, Uart) {
         let uart = board.uart;
         // Application interrupts must stay below MPSL's priorities.
         interrupt::UARTE0.set_priority(Priority::P3);
@@ -127,6 +127,7 @@ mod link {
 // Dongle transport: USB CDC-ACM.
 #[cfg(feature = "dongle")]
 mod link {
+    use defmt::info;
     use embassy_executor::Spawner;
     use embassy_nrf::interrupt::{self, InterruptExt, Priority};
     use embassy_nrf::usb::vbus_detect::SoftwareVbusDetect;
@@ -139,10 +140,13 @@ mod link {
     use rs_thread_ncp::rcp::Transport;
     use static_cell::StaticCell;
 
-    // The USBD peripheral interrupt. VBUS is tracked in software (see below),
-    // so no POWER/CLOCK interrupt is bound here — with `radio-nrf802154` MPSL
-    // already owns `CLOCK_POWER` for its clock handler, which is why hardware
-    // VBUS detection is not available to the application.
+    // The USBD peripheral interrupt. The USB power state (VBUS present, USB
+    // regulator output ready) is tracked in software: with `radio-nrf802154`
+    // MPSL owns the shared `CLOCK_POWER` interrupt for its clock handler, so the
+    // POWER peripheral's USB-supply interrupt (and thus `HardwareVbusDetect`) is
+    // not available to the application. Instead `vbus_task` polls the always-on
+    // POWER `USBREGSTATUS` register and feeds the real state to a
+    // `SoftwareVbusDetect` (see `open`).
     bind_interrupts!(struct Irqs {
         USBD => usb::InterruptHandler<peripherals::USBD>;
     });
@@ -163,6 +167,14 @@ mod link {
     /// stream, so packet boundaries do not matter.
     pub struct Usb {
         class: CdcAcmClass<'static, UsbDriver>,
+        /// First successful read/write logged yet (enumeration/open evidence).
+        first_rx: bool,
+        first_tx: bool,
+        /// Keeps the HF crystal (HFXO) running for the lifetime of the USB link;
+        /// the USBD peripheral needs it. Released when the link is dropped. With
+        /// `radio-embassy` HFXO runs permanently, so there is no guard.
+        #[cfg(feature = "radio-nrf802154")]
+        _hfclk: rs_thread_nrf::Hfclk,
     }
 
     impl Transport for Usb {
@@ -172,10 +184,22 @@ mod link {
             // `read_packet` requires `buf.len() >= MAX_PACKET`; `Rcp::run`
             // passes a 64-byte buffer. A dropped future leaves the packet in
             // the endpoint buffer (the host keeps NAKing), so no byte is lost.
-            self.class.read_packet(buf).await
+            let n = self.class.read_packet(buf).await?;
+            if !self.first_rx {
+                self.first_rx = true;
+                info!(
+                    "USB CDC: first packet from host ({=usize} bytes) — link up",
+                    n
+                );
+            }
+            Ok(n)
         }
 
         async fn write_all(&mut self, data: &[u8]) -> Result<(), Self::Error> {
+            if !self.first_tx && !data.is_empty() {
+                self.first_tx = true;
+                info!("USB CDC: first packet to host ({=usize} bytes)", data.len());
+            }
             for chunk in data.chunks(MAX_PACKET) {
                 self.class.write_packet(chunk).await?;
             }
@@ -190,16 +214,92 @@ mod link {
 
     #[embassy_executor::task]
     async fn usb_task(mut device: UsbDevice<'static, UsbDriver>) -> ! {
+        info!("USB: device task running (driving enumeration)");
         device.run().await
     }
 
+    /// Read the current USB supply state from the POWER peripheral's
+    /// `USBREGSTATUS` register: (VBUS detected, regulator output ready). This
+    /// register is always readable regardless of which handler owns the
+    /// `CLOCK_POWER` interrupt.
+    fn usb_reg_status() -> (bool, bool) {
+        let s = embassy_nrf::pac::POWER.usbregstatus().read();
+        (s.vbusdetect(), s.outputrdy())
+    }
+
+    /// Track the real USB supply state and feed it to the software VBUS detect.
+    ///
+    /// With `radio-nrf802154` MPSL owns the `CLOCK_POWER` interrupt, so the
+    /// POWER peripheral's `USBDETECTED` / `USBPWRRDY` events never reach the USB
+    /// driver (MPSL services only its clock events on that line). Polling the
+    /// level-triggered `USBREGSTATUS` register is the robust substitute: the USB
+    /// driver waits on `is_usb_detected()` to start enumeration and on
+    /// `wait_power_ready()` before attaching the D+ pull-up, and both are driven
+    /// from here.
+    #[embassy_executor::task]
+    async fn vbus_task(vbus: &'static SoftwareVbusDetect) -> ! {
+        // Start from the "nothing connected" baseline that the software detect
+        // is seeded with in `open`, then drive it to the real hardware state.
+        // The transition to "detected" is what makes the USB driver begin
+        // enumeration (its `poll` reports `PowerDetected`), so always replay it
+        // even when VBUS is already present at boot (the bus-powered Dongle).
+        let (mut detected, mut ready) = (false, false);
+        loop {
+            let (now_detected, now_ready) = usb_reg_status();
+            if now_detected != detected {
+                detected = now_detected;
+                // `detected(_)` also clears the power-ready flag, so re-assert
+                // readiness below after a fresh detection.
+                ready = false;
+                info!(
+                    "USB: VBUS {}",
+                    if detected { "detected" } else { "removed" }
+                );
+                vbus.detected(detected);
+            }
+            if now_ready != ready {
+                ready = now_ready;
+                if ready {
+                    info!("USB: regulator output ready");
+                    vbus.ready();
+                }
+            }
+            embassy_time::Timer::after_millis(10).await;
+        }
+    }
+
     /// Bring up the USB CDC-ACM Spinel link and spawn the USB device task.
-    pub fn open(spawner: &Spawner, board: Board) -> (nrf52840_leader::Radio<'static>, Usb) {
-        // Bus-powered Dongle: VBUS is always present while we run. MPSL owns
-        // the CLOCK_POWER interrupt, so hardware VBUS detection is unavailable;
-        // report VBUS present and the regulator ready in software instead.
+    pub async fn open(spawner: &Spawner, board: Board) -> (nrf52840_leader::Radio<'static>, Usb) {
+        // The USBD peripheral runs off the HF crystal (HFXO). With
+        // `radio-nrf802154` MPSL owns the clocks and leaves HFXO off between
+        // radio activity, so hold it on for the whole USB lifetime; without it
+        // the USBD `enable` never signals ready and the pull-up never attaches.
+        // (With `radio-embassy` HFXO already runs permanently from
+        // `embassy_nrf::init`, so no request is made.)
+        #[cfg(feature = "radio-nrf802154")]
+        let hfclk = {
+            let g = board
+                .mpsl
+                .request_hfclk()
+                .await
+                .expect("HFXO already requested");
+            rs_thread_nrf::Hfclk::wait().await.ok();
+            info!("USB: HFXO running");
+            g
+        };
+
+        // MPSL owns the CLOCK_POWER interrupt, so hardware VBUS detection is
+        // unavailable; `vbus_task` sources the real state from USBREGSTATUS and
+        // drives it from the "nothing connected" baseline the detect is seeded
+        // with here. Log what the hardware reports right now for diagnostics.
+        let (detected, ready) = usb_reg_status();
+        info!(
+            "USB: initial supply state — VBUS detected={=bool} regulator ready={=bool}",
+            detected, ready
+        );
         static VBUS: StaticCell<SoftwareVbusDetect> = StaticCell::new();
-        let vbus = &*VBUS.init(SoftwareVbusDetect::new(true, true));
+        let vbus = &*VBUS.init(SoftwareVbusDetect::new(false, false));
+        spawner.spawn(vbus_task(vbus).unwrap());
 
         let driver = Driver::new(board.usbd, Irqs, vbus);
 
@@ -236,8 +336,18 @@ mod link {
         // Application interrupts must stay below MPSL's priorities.
         interrupt::USBD.set_priority(Priority::P3);
         spawner.spawn(usb_task(device).unwrap());
+        info!("USB: CDC-ACM Spinel link built; waiting for host enumeration");
 
-        (board.radio, Usb { class })
+        (
+            board.radio,
+            Usb {
+                class,
+                first_rx: false,
+                first_tx: false,
+                #[cfg(feature = "radio-nrf802154")]
+                _hfclk: hfclk,
+            },
+        )
     }
 }
 
@@ -264,7 +374,7 @@ async fn main(spawner: Spawner) {
     let board: Board = nrf52840_leader::init(&spawner);
     info!("RsThread RCP");
 
-    let (radio, mut io) = link::open(&spawner, board);
+    let (radio, mut io) = link::open(&spawner, board).await;
 
     let info = RcpInfo {
         version: concat!("RSTHREAD/", env!("CARGO_PKG_VERSION"), "; RCP; nrf52840"),
