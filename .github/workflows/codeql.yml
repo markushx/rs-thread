@@ -23,9 +23,9 @@ jobs:
         with:
           toolchain: "1.95"
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
-      - uses: github/codeql-action/init@339bb1ca08f93a092d91fdfb25de14f6508398fa # v3.39.6
+      - uses: github/codeql-action/init@ffc7fcb0bf2af26a8781c331b5da2f3c9cbe7a2e # v4.39.6
         with:
           languages: rust
-      - uses: github/codeql-action/analyze@339bb1ca08f93a092d91fdfb25de14f6508398fa # v3.39.6
+      - uses: github/codeql-action/analyze@ffc7fcb0bf2af26a8781c331b5da2f3c9cbe7a2e # v4.39.6
         with:
           category: "/language:rust"
