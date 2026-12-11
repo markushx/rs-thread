@@ -231,6 +231,12 @@ pub use clock::{EmbassyAlarm, EmbassyClock};
 pub use crypto::{NrfAes128, NrfCrypto};
 #[cfg(target_arch = "arm")]
 pub use flash::{Flash, NvmcAsync, take_flash};
+/// MPSL's high-frequency-clock request guard (feature `radio-nrf802154`): keeps
+/// the HF crystal (HFXO) running while held (see
+/// [`MultiprotocolServiceLayer::request_hfclk`](nrf_mpsl::MultiprotocolServiceLayer::request_hfclk)).
+/// A peripheral that needs the crystal (e.g. USBD) holds one for its lifetime.
+#[cfg(all(target_arch = "arm", feature = "radio-nrf802154"))]
+pub use nrf_mpsl::Hfclk;
 /// The radio of the selected backend (feature `radio-embassy`).
 #[cfg(all(target_arch = "arm", feature = "radio-embassy"))]
 pub use radio_embassy::NrfRadio;
