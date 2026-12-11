@@ -4,25 +4,27 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write   # GitHub release with the CHANGELOG.md notes
-  id-token: write   # required for crates.io trusted publishing (OIDC)
-
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+
+permissions:
+  contents: read
 
 jobs:
   publish:
     name: Publish to crates.io
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # GitHub release with the CHANGELOG.md notes
+      id-token: write   # required for crates.io trusted publishing (OIDC)
     # crates.io trusted publishing: a trusted publisher can only be set up
     # for a crate that already exists, so the first release is published by
     # hand with an API token; then register this repo + workflow as trusted
     # publisher for every crate on crates.io (docs/releasing.md).
     # https://doc.rust-lang.org/cargo/reference/publishing.html#trusted-publishing
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The tag's section of CHANGELOG.md (written with git-cliff before the
       # tag, see docs/releasing.md) becomes the GitHub release notes. Fails
@@ -43,11 +45,11 @@ jobs:
           [ -s "$RUNNER_TEMP/notes.md" ] \
             || { echo "::error::CHANGELOG.md section for $VERSION is empty"; exit 1; }
 
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.95"
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
 
       # Crates whose version is already on crates.io (a release published by
       # hand, like the first one, or a run that stopped half-way) are left
@@ -62,7 +64,7 @@ jobs:
       - name: crates.io token (trusted publishing)
         if: steps.pending.outputs.count != '0'
         id: auth
-        uses: rust-lang/crates-io-auth-action@v1
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
       # `cargo publish --workspace` (in tools/publish-pending.sh) publishes
       # every member that is not `publish = false` and not yet on crates.io,
