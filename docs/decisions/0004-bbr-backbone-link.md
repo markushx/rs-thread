@@ -52,13 +52,19 @@ existing `bbr_server` role to a real backbone interface. Keep the sans-IO
 split that the rest of the stack uses: the `/b/*` message handlers live in
 `rs_thread_mesh`, and the socket / multicast / ND I/O lives in `rs-thread-br`
 behind traits, like the existing RA and mDNS seams in `routing.rs` /
-`srp_proxy.rs`. Sequence the work in five steps (mirrored in PLAN Phase 9):
+`srp_proxy.rs`. Sequence the work in five steps (mirrored in PLAN Phase 9); steps 1-2 are
+implemented:
 
 1. **Run the BBR role in `rsthread-br-posix`** — instantiate `BbrServer`,
    become Primary, publish the PBBR ALOC, join the All-Network-BBRs group.
+   *(Done: `--backbone-router`.)*
 2. **DUA on the backbone** — ND proxy: proxy NA for registered DUAs on the
    `-B` backbone interface; multicast-NS DAD on a raw `AF_INET6` ICMPv6 socket
    (reuse the hop-limit-255 raw-socket pattern already in `routing.rs`).
+   *(Done: `backbone_nd.rs` — packet layer unit-tested, socket path not yet
+   hardware-tested; the BR advertises a Domain Prefix and defends the DUAs
+   from `Instance::bbr_proxied_duas()`. Sending DAD before defending a new DUA
+   is deferred to step 3.)*
 3. **`/b/bq` + `/b/ba`** between BBRs for DUA duplicate detection / location,
    and the `/a/aq` → Backbone Query extension on the router side.
 4. **`/b/bmr` + multicast routing** — forward Thread MLR groups onto the
