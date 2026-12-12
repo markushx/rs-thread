@@ -5,8 +5,9 @@ use std::vec::Vec as StdVec;
 
 use rs_thread_core::Error;
 use rs_thread_core::time::Instant;
-use rs_thread_core::types::Iid;
+use rs_thread_core::types::{Iid, Rloc16};
 
+use crate::backbone::*;
 use crate::bbr_server::*;
 use crate::mlr::{build_mlr_request, parse_mlr_response};
 use crate::netdata::backbone::BackboneRouterLeader;
@@ -102,4 +103,104 @@ fn nd_proxy_detects_duplicates() {
     // A new DUA of the same device replaces the old one.
     assert!(t.register(Iid([4; 8]), Iid([2; 8]), 0x400).is_ok());
     assert!(!t.is_registered(&Iid([1; 8])));
+}
+
+// ── Backbone Query / Answer (ADR 0004 step 3) ───────────────────────────────
+
+const DUA_STR: &str = "fd00:abcd::1122:3344:5566:7788";
+const DUA_IID: Iid = Iid([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]);
+
+#[test]
+fn backbone_query_answered_for_proxied_dua() {
+    let mut s = primary();
+    let target: Ipv6Addr = DUA_STR.parse().unwrap();
+    let ml = Iid([1, 2, 3, 4, 5, 6, 7, 8]);
+    s.proxies.register(DUA_IID, ml, 0x4401).unwrap();
+
+    let mut buf = [0u8; 32];
+    let n = build_backbone_query(&target, &mut buf).unwrap();
+    let answer = s
+        .handle_backbone_query(&buf[..n], "OpenTrust")
+        .expect("a proxied DUA is answered");
+    let ans = parse_backbone_answer(&answer).unwrap();
+    assert_eq!(ans.target, target);
+    assert_eq!(ans.rloc16, Rloc16(0x4401));
+    assert_eq!(ans.ml_eid, ml);
+    assert_eq!(ans.network_name.as_str(), "OpenTrust");
+}
+
+#[test]
+fn backbone_query_unknown_dua_is_silent() {
+    let mut s = primary();
+    s.proxies.register(DUA_IID, Iid([1; 8]), 0x4401).unwrap();
+    let other: Ipv6Addr = "fd00:abcd::dead:beef:0:1".parse().unwrap();
+    let mut buf = [0u8; 32];
+    let n = build_backbone_query(&other, &mut buf).unwrap();
+    assert!(s.handle_backbone_query(&buf[..n], "x").is_none());
+}
+
+#[test]
+fn backbone_query_ignored_when_not_primary() {
+    let leader = BackboneRouterLeader::new();
+    let mut s = BbrServer::new();
+    let _ = s.set_enabled(true, &ctx(&leader)); // Secondary, not Primary
+    s.proxies.register(DUA_IID, Iid([1; 8]), 0x4401).unwrap();
+    let target: Ipv6Addr = DUA_STR.parse().unwrap();
+    let mut buf = [0u8; 32];
+    let n = build_backbone_query(&target, &mut buf).unwrap();
+    assert!(s.handle_backbone_query(&buf[..n], "x").is_none());
+}
+
+#[test]
+fn backbone_answer_for_other_device_is_a_duplicate() {
+    let mut s = primary();
+    let target: Ipv6Addr = DUA_STR.parse().unwrap();
+    s.proxies.register(DUA_IID, Iid([1; 8]), 0x4401).unwrap();
+
+    let ans = BackboneAnswer {
+        target,
+        rloc16: Rloc16(0x0800),
+        ml_eid: Iid([9; 8]), // a different device owns it elsewhere
+        last_transaction_time: 5,
+        network_name: net_name("Peer"),
+    };
+    let bytes = backbone_answer_bytes(&ans).unwrap();
+    assert_eq!(
+        s.handle_backbone_answer(&bytes),
+        BackboneConflict::Duplicate(DUA_IID)
+    );
+    assert!(!s.proxies.is_registered(&DUA_IID)); // the loser's entry is dropped
+}
+
+#[test]
+fn backbone_answer_for_same_device_is_kept() {
+    let mut s = primary();
+    let target: Ipv6Addr = DUA_STR.parse().unwrap();
+    s.proxies.register(DUA_IID, Iid([1; 8]), 0x4401).unwrap();
+
+    let ans = BackboneAnswer {
+        target,
+        rloc16: Rloc16(0x0800),
+        ml_eid: Iid([1; 8]), // same device: a confirmation, not a conflict
+        last_transaction_time: 5,
+        network_name: net_name(""),
+    };
+    let bytes = backbone_answer_bytes(&ans).unwrap();
+    assert_eq!(s.handle_backbone_answer(&bytes), BackboneConflict::None);
+    assert!(s.proxies.is_registered(&DUA_IID));
+}
+
+#[test]
+fn backbone_answer_for_unproxied_dua_is_noop() {
+    let mut s = primary();
+    let target: Ipv6Addr = DUA_STR.parse().unwrap();
+    let ans = BackboneAnswer {
+        target,
+        rloc16: Rloc16(0x0800),
+        ml_eid: Iid([9; 8]),
+        last_transaction_time: 0,
+        network_name: net_name(""),
+    };
+    let bytes = backbone_answer_bytes(&ans).unwrap();
+    assert_eq!(s.handle_backbone_answer(&bytes), BackboneConflict::None);
 }
