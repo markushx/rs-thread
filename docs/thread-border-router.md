@@ -44,6 +44,20 @@ OpenThread codelabs use `USB_trans` for the nRF52840 and the host sees
 but only with `rtscts` enabled on both sides, and drops frames when the cable
 or the setting is off.
 
+**All-rs-thread alternative (verified on hardware 2026-12-11).** Instead of
+OpenThread's `ot-rcp`, the DK can run this repository's own RCP firmware
+(`examples/nrf52840-leader --bin rcp --features rcp`, flashed over the J-Link
+with `probe-rs download --chip nRF52840_xxAA`) and be driven by the rs-thread
+border router `rsthread-br-posix` over the DK's VCOM port:
+
+```sh
+sudo rsthread-br-posix \
+  spinel+hdlc+uart:///dev/cu.usbmodemXXXX?uart-baudrate=460800 -I utun9
+```
+
+This fully-Rust host + RCP path was exercised on a Mac; the rest of this guide
+uses OpenThread's `ot-rcp` + `otbr-agent`.
+
 Prebuilt images from this repository's work are kept next to the build:
 `ot-rcp-nrf52840-dk-usb.hex` (DK) and `ot-rcp-nrf52840-usb.hex` (Dongle, with
 `OT_BOOTLOADER=USB`). Flash the DK with the J-Link on its debug USB port

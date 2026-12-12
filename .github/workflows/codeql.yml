@@ -1,19 +1,41 @@
 name: CodeQL
 
 on:
-  push:
-    branches: ["main"]
-  pull_request:
-    branches: ["main"]
   schedule:
-    - cron: "0 3 * * 1"
+    # Nightly at 03:00 UTC (off-peak). The `changes` guard below skips the
+    # heavy analysis when no new commits landed on the default branch in the
+    # last 24h, so this is effectively "nightly if something has changed".
+    - cron: "0 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Check for recent commits
+    runs-on: ubuntu-latest
+    outputs:
+      has_changes: ${{ steps.check.outputs.has_changes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: check
+        shell: bash
+        run: |
+          if [ -n "$(git log --since='24 hours ago' --oneline)" ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
   analyze:
     name: Analyze (rust)
+    needs: changes
+    # Always run on a manual dispatch; on the nightly schedule only when a
+    # commit landed on the default branch in the last 24h.
+    if: needs.changes.outputs.has_changes == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       security-events: write   # upload CodeQL results
