@@ -3,6 +3,12 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish_crates:
+        description: "Publish to crates.io (off = dry run: build, sign and upload release assets only)"
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,6 +24,12 @@ jobs:
     permissions:
       contents: write   # GitHub release with the CHANGELOG.md notes
       id-token: write   # required for crates.io trusted publishing (OIDC)
+    # On a manual run with publish_crates unchecked this is a dry run: the
+    # crates.io steps are skipped and the GitHub release is a draft prerelease,
+    # so the artifact jobs still build, sign and upload assets without any
+    # crates.io activity or a public release.
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish_crates }}
     # crates.io trusted publishing: a trusted publisher can only be set up
     # for a crate that already exists, so the first release is published by
     # hand with an API token; then register this repo + workflow as trusted
@@ -62,7 +74,7 @@ jobs:
 
       # Exchanges the GitHub OIDC token for a short-lived crates.io token.
       - name: crates.io token (trusted publishing)
-        if: steps.pending.outputs.count != '0'
+        if: env.DRY_RUN != 'true' && steps.pending.outputs.count != '0'
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
 
@@ -74,13 +86,19 @@ jobs:
       # build and tests already ran in CI before this tag was pushed (run
       # `cargo publish --workspace --dry-run` locally before tagging).
       - name: Publish the workspace
-        if: steps.pending.outputs.count != '0'
+        if: env.DRY_RUN != 'true' && steps.pending.outputs.count != '0'
         run: tools/publish-pending.sh --no-verify
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
+      # On a dry run the release is created as a draft prerelease so nothing
+      # public is published; the artifact jobs still upload their signed assets
+      # to it.
       - name: GitHub release
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+        run: |
+          EXTRA=""
+          [ "$DRY_RUN" = "true" ] && EXTRA="--draft --prerelease"
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag $EXTRA
         env:
           GH_TOKEN: ${{ github.token }}
 
