@@ -624,6 +624,16 @@ impl BbrServer {
         }
     }
 
+    /// The multicast groups this Backbone Router joins on the backbone link
+    /// via MLD (ADR 0004 step 4), so backbone multicast addressed to them
+    /// reaches the Thread network: the registered Multicast Listener
+    /// addresses, which are all of scope larger than realm-local (see
+    /// [`MulticastListeners::is_valid`]). The host drives the MLD membership
+    /// and the two-way forwarding from this set.
+    pub fn backbone_multicast_groups(&self) -> impl Iterator<Item = Ipv6Addr> + '_ {
+        self.listeners.iter().map(|(a, _)| *a)
+    }
+
     /// Handle a Backbone Query (`b/bq`) from a peer Backbone Router on the
     /// backbone link (ADR 0004 step 3). If we are Primary and proxy the
     /// queried DUA, returns an encoded Backbone Answer (`b/ba`) payload to
