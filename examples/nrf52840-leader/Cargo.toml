@@ -51,6 +51,13 @@ cli-all = [
 # RCP firmware (`rcp` binary): the radio behind Spinel on the DK's VCOM UART.
 rcp = ["dep:rs-thread-ncp"]
 
+# nRF52840 Dongle (PCA10059) variant of the `rcp` binary: the Spinel link runs
+# over USB CDC-ACM (the Dongle has no VCOM UART) and the firmware is linked for
+# Nordic's USB Open Bootloader (application at 0x1000, see build.rs). Combine
+# with `rcp` (`--features rcp,dongle`); without it the `rcp` bin is the DK UART
+# build.
+dongle = ["rcp", "dep:embassy-usb"]
+
 # `cryptobench` binary: conformance suite + benchmark of the crypto backend
 # (`rs-thread-core` features `conformance`, `bench`, `ecjpake`); the other
 # binaries do not include them.
@@ -76,6 +83,9 @@ embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executo
 embassy-time = { version = "0.5", features = ["defmt"] }
 embassy-nrf = { version = "0.11", features = ["nrf52840", "time-driver-rtc1", "gpiote", "unstable-pac", "defmt"] }
 embassy-sync = "0.8"
+# USB CDC-ACM Spinel transport of the Dongle `rcp` build (feature `dongle`).
+# 0.5 matches embassy-nrf 0.11's embassy-usb-driver 0.2.
+embassy-usb = { version = "0.5", features = ["defmt"], optional = true }
 embedded-storage-async = "0.4"
 embassy-futures = "0.1"
 # The critical-section implementation comes with the backend: the single-core one
