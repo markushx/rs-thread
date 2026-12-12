@@ -67,6 +67,10 @@ implemented:
    is deferred to step 3.)*
 3. **`/b/bq` + `/b/ba`** between BBRs for DUA duplicate detection / location,
    and the `/a/aq` → Backbone Query extension on the router side.
+   *(Partly done: the sans-IO layer — `rs_thread_mesh::backbone` message
+   build/parse and `BbrServer::handle_backbone_query` /
+   `handle_backbone_answer`, unit-tested. The host backbone CoAP/UDP transport
+   to the All-Network-BBRs group and the `a/aq` → `b/bq` extension remain.)*
 4. **`/b/bmr` + multicast routing** — forward Thread MLR groups onto the
    backbone (MLD join) and route multicast both ways; `RemoveMplOption` on
    egress plus a host-origin multicast policy.
