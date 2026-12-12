@@ -1,7 +1,7 @@
 [package]
 name = "nrf52840-leader"
 description = "rs-thread leader on the nRF52840 DK (standalone firmware, not a workspace member)"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 publish = false
 
