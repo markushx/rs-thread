@@ -21,7 +21,7 @@ use clap::Parser;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use rs_thread_br::{
     dns_proxy::DnsProxy,
-    routing::{OmrPrefix, RoutingManager},
+    routing::{DiscoveredPrefix, OmrPrefix, RoutingManager},
     srp_proxy::{SrpProxy, SrpService},
     tun::TunInterface,
 };
@@ -872,9 +872,28 @@ async fn main() -> Result<()> {
             // Thread protocol driver — never returns.
             tokio::task::spawn_local(async move { rsthread.run(radio, TokioAlarm::new()).await });
 
-            // Routing manager: sends periodic RA/RIO on the backbone.
+            // Routing manager: sends periodic RA/RIO on the backbone and
+            // ingests RAs from other routers, publishing the routes they
+            // advertise into Thread Network Data (ADR 0004 step 5).
             tokio::task::spawn_local(async move {
-                if let Err(e) = routing.run().await {
+                let ingest = move |p: DiscoveredPrefix| {
+                    rsthread.with(|inst, now| {
+                        let Ok(prefix) = NetPrefix::from_addr(&p.prefix, p.prefix_len) else {
+                            return;
+                        };
+                        let cfg = ExternalRouteConfig {
+                            prefix,
+                            preference: 0,
+                            nat64: false,
+                            adv_pio: false,
+                            stable: true,
+                        };
+                        if let Err(e) = inst.publish_external_route(cfg, now) {
+                            log::debug!("ingest route {}/{}: {e:?}", p.prefix, p.prefix_len);
+                        }
+                    });
+                };
+                if let Err(e) = routing.run_with(ingest).await {
                     log::error!("RoutingManager: {e}");
                 }
             });
