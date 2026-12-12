@@ -141,6 +141,16 @@ struct Args {
     /// the dataset is set before `--auto-attach` or `--become-leader` runs.
     #[arg(long = "dataset", value_name = "HEX")]
     dataset_hex: Option<String>,
+
+    /// Enable the Backbone Router role (Thread 1.2 BBR).  The mesh side runs —
+    /// Primary BBR election, the BBR service plus PBBR ALOC, and `/n/dr`
+    /// (DUA) / `/n/mr` (MLR) answers.  The backbone-link bridging (ND proxy,
+    /// `/b/bq`-`/b/ba`, `/b/bmr`, multicast routing) is still work in progress;
+    /// see docs/decisions/0004-bbr-backbone-link.md.  Default off until that
+    /// lands, so the border router does not advertise a BBR it cannot fully
+    /// back.
+    #[arg(long = "backbone-router")]
+    backbone_router: bool,
 }
 
 impl Args {
@@ -734,6 +744,18 @@ async fn main() -> Result<()> {
         }
     });
 
+    // 5b. Enable the Backbone Router role (mesh side) when requested.  The BR
+    // becomes the Primary BBR once the Leader elects it; backbone-link bridging
+    // is not wired yet (ADR 0004), so this is behind --backbone-router.
+    let backbone_router = args.backbone_router;
+    if backbone_router {
+        rsthread.with(|inst, _| inst.bbr_set_enabled(true));
+        log::info!(
+            "Backbone Router role enabled (Primary once the Leader elects it; \
+             backbone-link bridging is WIP — ADR 0004)"
+        );
+    }
+
     // 6. Open the TUN interface.
     let mut tun = TunInterface::open(&args.thread_ifname)
         .await
@@ -858,6 +880,22 @@ async fn main() -> Result<()> {
                     }
                 }
             });
+
+            // Backbone Router: log Primary/Secondary/Disabled transitions as the
+            // Leader elects the BBR.  (`rsthread` is a Copy handle.)
+            if backbone_router {
+                tokio::task::spawn_local(async move {
+                    let mut last = String::new();
+                    loop {
+                        rsthread.wait_changed().await;
+                        let st = rsthread.with(|inst, _| format!("{:?}", inst.bbr_state()));
+                        if st != last {
+                            log::info!("Backbone Router state: {st}");
+                            last = st;
+                        }
+                    }
+                });
+            }
 
             // SRP bridge: watches Instance SRP server for host/service changes
             // and mirrors them to the mDNS daemon on the backbone.
