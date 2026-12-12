@@ -116,12 +116,28 @@ impl RoutingManager {
     }
 
     /// Selects (or generates) an OMR prefix and starts the RA/RIO advertisement
-    /// loop on the backbone link.
+    /// loop on the backbone link, discarding any ingested routes.
     ///
     /// This function does not return unless cancelled by dropping the future.
     ///
     /// Requires `CAP_NET_RAW` on Linux (or running as root).
     pub async fn run(&mut self) -> std::io::Result<()> {
+        self.run_with(|_| {}).await
+    }
+
+    /// Like [`run`](Self::run), but also **ingests** Router Advertisements
+    /// received on the backbone link (ADR 0004 step 5): each one is parsed
+    /// with [`parse_ra`], and `on_route` is called once per Route Information
+    /// Option with a non-zero lifetime (the backbone routes a Border Router
+    /// pushes into Thread Network Data). On-link Prefix Information options
+    /// are logged but not forwarded; our own advertisements are ignored
+    /// (multicast loopback is disabled).
+    pub async fn run_with(
+        &mut self,
+        mut on_route: impl FnMut(DiscoveredPrefix),
+    ) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+
         if self.omr_prefix.is_none() {
             self.omr_prefix = Some(OmrPrefix::random());
         }
@@ -143,13 +159,16 @@ impl RoutingManager {
         socket.set_nonblocking(true)?;
         // NDP packets must have hop limit 255 (RFC 4861 §6.1.2).
         socket.set_multicast_hops_v6(ND_HOP_LIMIT)?;
-        // Multicast traffic leaves on the backbone interface.
+        // Multicast traffic leaves on (and is received from) the backbone.
         socket.set_multicast_if_v6(if_index)?;
+        // Do not receive our own advertisements back.
+        socket.set_multicast_loop_v6(false)?;
 
         // AsyncFd::new is deprecated in favor of AsyncFd::register (unsafe),
         // but socket2::Socket is I/O-safe (it owns its fd).
         #[allow(deprecated)]
         let async_socket = AsyncFd::new(socket)?;
+        let fd = async_socket.get_ref().as_raw_fd();
         let dst = SocketAddr::V6(SocketAddrV6::new(ALL_NODES, 0, 0, if_index));
         let dst_addr = socket2::SockAddr::from(dst);
 
@@ -162,11 +181,66 @@ impl RoutingManager {
             }
         }
 
-        // Periodic unsolicited RAs.
+        let mut timer = tokio::time::interval(Duration::from_secs(RA_INTERVAL_SECS));
+        timer.tick().await; // consume the immediate first tick
         loop {
-            sleep(Duration::from_secs(RA_INTERVAL_SECS)).await;
-            let pkt = build_ra_rio(src, omr);
-            send_ra(&async_socket, &pkt, &dst_addr).await?;
+            tokio::select! {
+                _ = timer.tick() => {
+                    let pkt = build_ra_rio(src, omr);
+                    send_ra(&async_socket, &pkt, &dst_addr).await?;
+                }
+                received = recv_icmp6(&async_socket, fd) => {
+                    let (pkt, from) = received?;
+                    if from == src {
+                        continue; // our own advertisement
+                    }
+                    let Some(ra) = parse_ra(&pkt) else { continue };
+                    for p in ra.prefixes {
+                        match p.kind {
+                            PrefixKind::Route if p.lifetime > 0 => {
+                                log::info!(
+                                    "RoutingManager: learned route {}/{} (lifetime {}s) from {from}",
+                                    p.prefix, p.prefix_len, p.lifetime
+                                );
+                                on_route(p);
+                            }
+                            PrefixKind::Route => log::debug!(
+                                "RoutingManager: route {}/{} withdrawn by {from}",
+                                p.prefix, p.prefix_len
+                            ),
+                            PrefixKind::OnLink => log::debug!(
+                                "RoutingManager: on-link prefix {}/{} advertised by {from}",
+                                p.prefix, p.prefix_len
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Receives one ICMPv6 message, returning its bytes and source address.
+async fn recv_icmp6(
+    socket: &AsyncFd<Socket>,
+    fd: std::os::fd::RawFd,
+) -> std::io::Result<(Vec<u8>, Ipv6Addr)> {
+    loop {
+        let mut guard = socket.readable().await?;
+        let mut buf = [0u8; 1500];
+        // `nix::recvfrom` is a safe wrapper over a plain `&mut [u8]`; an
+        // `IPPROTO_ICMPV6` socket on IPv6 always reports an IPv6 source.
+        let io = guard.try_io(|_| {
+            nix::sys::socket::recvfrom::<nix::sys::socket::SockaddrIn6>(fd, &mut buf)
+                .map_err(std::io::Error::from)
+        });
+        match io {
+            Ok(Ok((n, from))) => {
+                let ip = from.map(|s| s.ip()).unwrap_or(Ipv6Addr::UNSPECIFIED);
+                return Ok((buf[..n].to_vec(), ip));
+            }
+            Ok(Err(e)) => return Err(e),
+            Err(_would_block) => continue,
         }
     }
 }
