@@ -74,6 +74,10 @@ implemented:
 4. **`/b/bmr` + multicast routing** — forward Thread MLR groups onto the
    backbone (MLD join) and route multicast both ways; `RemoveMplOption` on
    egress plus a host-origin multicast policy.
+   *(Partly done: the sans-IO pieces — `BbrServer::backbone_multicast_groups`
+   (the MLD join set) and `rs_thread_net::header::remove_mpl_option`
+   (OT `RemoveMplOption` on egress), unit-tested. The host MLD membership and
+   the two-way forwarding between the Thread and backbone netifs remain.)*
 5. **Backbone RA ingestion** (the existing `routing.rs` TODO) and **tests** —
    extend `rs-thread-sim/tests/bbr.rs` with a backbone peer, and interop
    against `ot-br-posix` acting as a second BBR.

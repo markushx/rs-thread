@@ -261,6 +261,62 @@ pub fn write_hbh_mpl(next_header: u8, mpl: &MplOption, out: &mut [u8]) -> Result
     Ok(total)
 }
 
+/// Remove the MPL option from a datagram's leading Hop-by-Hop header
+/// (OT `Ip6::RemoveMplOption`), used when a Backbone Router forwards a Thread
+/// multicast datagram onto the backbone link (ADR 0004 step 4): the MPL
+/// option is mesh-internal and must not leak onto the backbone.
+///
+/// Thread only ever carries the MPL option (plus alignment padding) in a
+/// leading Hop-by-Hop header, so when that is all the header holds the whole
+/// header is removed and the IPv6 Next Header updated. A datagram with no
+/// leading Hop-by-Hop header, or one whose Hop-by-Hop header has no MPL
+/// option, is returned unchanged. A Hop-by-Hop header that also carries some
+/// *other* option is rejected with [`Error::Drop`] (Thread does not generate
+/// these; forwarding one with its MPL option spliced out would need
+/// re-padding this path does not implement, and forwarding it unchanged would
+/// leak the option). `buf` holds a datagram of `len` bytes; returns the new
+/// length.
+pub fn remove_mpl_option(buf: &mut [u8], len: usize) -> Result<usize> {
+    let header = Ipv6Header::parse(buf.get(..len).ok_or(Error::Parse)?)?;
+    if header.next_header != PROTO_HOP_OPTS {
+        return Ok(len);
+    }
+    let hbh_off = Ipv6Header::LEN;
+    let (hbh_next, hbh_size) = {
+        let h = buf.get(hbh_off..hbh_off + 2).ok_or(Error::Parse)?;
+        (h[0], (usize::from(h[1]) + 1) * EXT_UNIT)
+    };
+    let hbh_end = hbh_off + hbh_size;
+    let body = buf.get(hbh_off + 2..hbh_end).ok_or(Error::Parse)?;
+
+    let mut had_mpl = false;
+    let mut had_other = false;
+    for opt in OptionIter::new(body) {
+        let opt = opt?;
+        if opt.opt_type == OPT_MPL {
+            had_mpl = true;
+        } else if !opt.is_padding() {
+            had_other = true;
+        }
+    }
+    if !had_mpl {
+        return Ok(len);
+    }
+    if had_other {
+        return Err(Error::Drop);
+    }
+
+    // The Hop-by-Hop header held only the MPL option (plus padding): drop it.
+    buf.copy_within(hbh_end..len, hbh_off);
+    buf[OFFSET_NEXT_HEADER] = hbh_next;
+    let new_payload = header
+        .payload_len
+        .checked_sub(hbh_size as u16)
+        .ok_or(Error::Parse)?;
+    buf[OFFSET_PAYLOAD_LEN..OFFSET_PAYLOAD_LEN + 2].copy_from_slice(&new_payload.to_be_bytes());
+    Ok(len - hbh_size)
+}
+
 /// IPv6 Fragment header (RFC 8200 section 4.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -511,6 +567,50 @@ mod tests {
             assert_eq!(p.upper_len(), 8);
             assert_eq!(p.mpl, Some(o));
         }
+    }
+
+    #[test]
+    fn remove_mpl_strips_whole_hbh() {
+        let o = MplOption {
+            seed_id_len: MplSeedIdLen::Two,
+            max: false,
+            sequence: 7,
+            seed_id: 0x0800,
+        };
+        let mut hbh = [0u8; 8];
+        let hn = write_hbh_mpl(PROTO_UDP, &o, &mut hbh).unwrap();
+        let udp = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let (mut buf, n) = datagram(PROTO_HOP_OPTS, &hbh[..hn], &udp);
+        assert!(parse_datagram(&buf[..n]).unwrap().mpl.is_some());
+
+        let m = remove_mpl_option(&mut buf, n).unwrap();
+        assert_eq!(m, n - hn); // the 8-byte Hop-by-Hop header is gone
+        let p = parse_datagram(&buf[..m]).unwrap();
+        assert_eq!(p.mpl, None);
+        assert_eq!(p.upper_proto, PROTO_UDP);
+        assert_eq!(p.header.next_header, PROTO_UDP);
+        assert_eq!(&buf[p.upper_offset..m], &udp);
+    }
+
+    #[test]
+    fn remove_mpl_noop_when_absent() {
+        // No Hop-by-Hop header at all.
+        let (mut buf, n) = datagram(PROTO_UDP, &[], &[0u8; 8]);
+        assert_eq!(remove_mpl_option(&mut buf, n).unwrap(), n);
+    }
+
+    #[test]
+    fn remove_mpl_rejects_mixed_hbh() {
+        // Hop-by-Hop header holding MPL *and* another (unknown, skip) option:
+        // Thread never produces this, so it is dropped rather than mishandled.
+        let hbh: [u8; 16] = [
+            PROTO_UDP, 1, // next header, hdr ext len (=> 16 bytes)
+            OPT_MPL, 2, 0x00, 0x05, // MPL, S=0, seq 5
+            0x1e, 2, 0xaa, 0xbb, // unknown "skip" option
+            OPT_PADN, 4, 0, 0, 0, 0, // padding to 16
+        ];
+        let (mut buf, n) = datagram(PROTO_HOP_OPTS, &hbh, &[0u8; 8]);
+        assert_eq!(remove_mpl_option(&mut buf, n), Err(Error::Drop));
     }
 
     #[test]

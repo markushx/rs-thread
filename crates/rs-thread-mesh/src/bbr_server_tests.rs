@@ -204,3 +204,19 @@ fn backbone_answer_for_unproxied_dua_is_noop() {
     let bytes = backbone_answer_bytes(&ans).unwrap();
     assert_eq!(s.handle_backbone_answer(&bytes), BackboneConflict::None);
 }
+
+#[test]
+fn backbone_multicast_groups_lists_registered_listeners() {
+    let mut s = primary();
+    let exp = Instant::from_secs(3600);
+    let g1: Ipv6Addr = "ff05::1".parse().unwrap(); // site-local (scope 5)
+    let g2: Ipv6Addr = "ff04::abcd".parse().unwrap(); // admin-local (scope 4)
+    s.listeners.add(g1, exp).unwrap();
+    s.listeners.add(g2, exp).unwrap();
+
+    let mut got: StdVec<Ipv6Addr> = s.backbone_multicast_groups().collect();
+    got.sort();
+    let mut want = [g1, g2];
+    want.sort();
+    assert_eq!(got, want);
+}
