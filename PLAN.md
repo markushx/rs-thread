@@ -240,7 +240,12 @@ Security-relevant decisions for the review before M4:
 
 - [x] Domain Unicast Address & Backbone Router client support (1.2): `netdata::backbone`, `dua` (generation with persisted DAD counter, `/n/dr` registration, retry / reregistration, duplicate handling, proxy registration for children), mesh-simulator tests with a fake Primary BBR
   - [x] Backbone Router role without a backbone link (`rs_thread_mesh::bbr_server`, instance feature `bbr-server`: BBR service, Primary selection, `/n/dr` and `/n/mr` answers, PBBR ALOC, `bbr`/`bbr mgmt`/`dua iid`/`fake /a/an` CLI)
-  - [ ] Backbone link: DAD, ND proxying, `/b/bq`, `/b/ba`, `/b/bmr`, multicast routing
+  - [ ] Backbone link (host-side, `rs-thread-br`; mesh side done above; see [ADR 0004](docs/decisions/0004-bbr-backbone-link.md)). `/b/bq` / `/b/ba` / `/b/bmr` URIs exist in `rs_thread_coap::uri`; the handlers and backbone I/O are open:
+    - [ ] 1. Run the BBR role in `rsthread-br-posix` (instantiate `BbrServer`, become Primary, PBBR ALOC, join All-Network-BBRs)
+    - [ ] 2. DUA on the backbone: ND proxy (proxy NA for registered DUAs on the `-B` interface) and multicast-NS DAD on a raw ICMPv6 socket (reuse the `routing.rs` hop-limit-255 pattern)
+    - [ ] 3. `/b/bq` + `/b/ba` between BBRs for DUA duplicate detection / location, and the `/a/aq` → Backbone Query extension on the router side (Phase 4)
+    - [ ] 4. `/b/bmr` + multicast routing: forward Thread MLR groups onto the backbone (MLD join), route both ways; `RemoveMplOption` on egress (Phase 4) + host-origin multicast policy
+    - [ ] 5. Backbone RA ingestion (`routing.rs` TODO); tests: `rs-thread-sim/tests/bbr.rs` backbone peer + interop against `ot-br-posix` as a second BBR
   - [x] Thread 1.1 parents (registration through the BBR service ALOC)
   - [x] Device glue in the `Instance` (`rs-thread-instance::bbr`): `BackboneRouterLeader` from Network Data, `DuaManager` (DAD counter persisted under `DadInfo`, DUA registered with the address registration, proxy registration for children), `MlrManager` (external multicast and children); sim test `crates/rs-thread-sim/tests/bbr.rs` with a fake Backbone Router as `Instance::set_tmf_extension`
 - [x] Multicast Listener Registration (MLR) (1.2): `mlr` (device and child groups, `/n/mr`, timeouts, reregistration, failed addresses, `MlrState` in `Child`)
