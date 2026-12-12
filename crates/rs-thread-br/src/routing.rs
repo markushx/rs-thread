@@ -173,12 +173,12 @@ impl RoutingManager {
 // ---------------------------------------------------------------------------
 
 /// Returns the interface index for `name`.
-fn get_if_index(name: &str) -> std::io::Result<u32> {
+pub(crate) fn get_if_index(name: &str) -> std::io::Result<u32> {
     nix::net::if_::if_nametoindex(name).map_err(std::io::Error::from)
 }
 
 /// Returns the link-local IPv6 address assigned to `ifname`.
-fn get_link_local_addr(ifname: &str) -> std::io::Result<Ipv6Addr> {
+pub(crate) fn get_link_local_addr(ifname: &str) -> std::io::Result<Ipv6Addr> {
     for entry in nix::ifaddrs::getifaddrs().map_err(std::io::Error::from)? {
         if entry.interface_name != ifname {
             continue;
@@ -230,7 +230,7 @@ fn build_ra_rio(src: Ipv6Addr, omr: OmrPrefix) -> [u8; RA_LEN] {
 
 /// Computes the ICMPv6 checksum over the pseudo-header and writes it at
 /// bytes 2–3 of `msg` (the checksum field must be zeroed before calling).
-fn icmpv6_checksum_write(src: Ipv6Addr, dst: Ipv6Addr, msg: &mut [u8]) {
+pub(crate) fn icmpv6_checksum_write(src: Ipv6Addr, dst: Ipv6Addr, msg: &mut [u8]) {
     // Zero the checksum field first.
     msg[2] = 0;
     msg[3] = 0;
