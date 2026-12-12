@@ -180,7 +180,7 @@ jobs:
       - name: Build + objcopy
         run: |
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/fw"
-          ( cd examples/nrf52840-leader && cargo build --release --bin rcp )
+          ( cd examples/nrf52840-leader && cargo build --release --bin rcp --features rcp )
           ELF="$CARGO_TARGET_DIR/thumbv7em-none-eabihf/release/rcp"
           rust-objcopy -O ihex "$ELF" nrf52840-rcp.hex
           cp "$ELF" nrf52840-rcp.elf
