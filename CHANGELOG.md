@@ -8,6 +8,22 @@ All crates of the workspace share one version.
 The entries are generated with [git-cliff](https://git-cliff.org) from the
 commit messages (`cliff.toml`).
 
+## 0.1.1 - 2026-12-12
+
+### Added
+
+- **esp**: ESP32-C6 RCP firmware (UART0 Spinel) + merged flashable image
+- **br**: Run the Backbone Router role in rsthread-br-posix (BBR step 1)
+- **br**: Backbone ND proxy for Domain Unicast Addresses (BBR step 2)
+- **bbr**: Backbone Query / Answer handlers (BBR step 3, sans-IO)
+- **bbr**: Multicast-to-backbone sans-IO pieces (BBR step 4)
+- **br**: Backbone RA ingestion parser + backbone-peer sim test (BBR step 5)
+- **br**: Ingest backbone RAs into Thread Network Data (BBR step 5 wiring)
+
+### Fixed
+
+- **br**: Provide critical-section std impl for the host binary
+
 ## 0.1.0 - 2026-12-08
 
 First release on crates.io: a pure Rust implementation of Thread 1.4.1 for
