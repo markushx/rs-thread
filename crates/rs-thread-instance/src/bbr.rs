@@ -743,6 +743,27 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         &mut self.bbrg.server
     }
 
+    /// The Domain Unicast Addresses this Primary Backbone Router proxies onto
+    /// the backbone: the Domain Prefix combined with each registered device's
+    /// IID.  Empty when no Domain Prefix is set.  The host backbone ND proxy
+    /// (ADR 0004) defends exactly these addresses on the backbone link.
+    pub fn bbr_proxied_duas(
+        &self,
+    ) -> heapless::Vec<core::net::Ipv6Addr, { rs_thread_mesh::bbr_server::MAX_PROXIES }> {
+        let mut out = heapless::Vec::new();
+        let Some(dp) = self.bbrg.domain_prefix else {
+            return out;
+        };
+        let pfx = dp.prefix.addr().octets();
+        for p in self.bbrg.server.proxies.iter() {
+            let mut a = [0u8; 16];
+            a[..8].copy_from_slice(&pfx[..8]);
+            a[8..].copy_from_slice(p.address_iid.as_bytes());
+            let _ = out.push(core::net::Ipv6Addr::from(a));
+        }
+        out
+    }
+
     /// Multicast listeners and the seconds left (`bbr mgmt mlr listener`).
     pub fn bbr_listeners(
         &self,

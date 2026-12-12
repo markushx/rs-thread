@@ -11,7 +11,7 @@
 //!                     RADIO_URL \[RADIO_URL_2\]
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::rc::Rc;
 use std::time::Duration;
@@ -28,8 +28,8 @@ use rs_thread_br::{
 use rs_thread_core::{crypto::soft::SoftCrypto, time::Instant, types::NetworkKey};
 use rs_thread_embassy::{Resources, RsThread};
 use rs_thread_instance::{
-    Config, Dataset, ExternalRouteConfig, Instance, NetPrefix, RANDOM_EXT_ADDRESS,
-    srp_server_types as sst,
+    BrFlags, Config, Dataset, ExternalRouteConfig, Instance, NetPrefix, OnMeshPrefixConfig,
+    RANDOM_EXT_ADDRESS, srp_server_types as sst,
 };
 use rs_thread_ncp::{
     radio_spinel::RadioSpinel, rcp::Transport as RcpTransport, transport::SocketTransport,
@@ -744,15 +744,37 @@ async fn main() -> Result<()> {
         }
     });
 
-    // 5b. Enable the Backbone Router role (mesh side) when requested.  The BR
-    // becomes the Primary BBR once the Leader elects it; backbone-link bridging
-    // is not wired yet (ADR 0004), so this is behind --backbone-router.
+    // 5b. Enable the Backbone Router role (mesh side) when requested, and
+    // advertise a Domain Prefix so devices can form and register DUAs that the
+    // backbone ND proxy (step 2 below) then defends.
     let backbone_router = args.backbone_router;
     if backbone_router {
-        rsthread.with(|inst, _| inst.bbr_set_enabled(true));
+        // Placeholder Domain Prefix: a random ULA /64, distinct from the OMR
+        // prefix. A real deployment configures the Thread Domain prefix; this
+        // lets a single-BR setup exercise DUA registration end to end.
+        let domain = OmrPrefix::random();
+        rsthread.with(|inst, now| {
+            inst.bbr_set_enabled(true);
+            if let Ok(prefix) = NetPrefix::from_addr(&domain.prefix, domain.prefix_len) {
+                let cfg = OnMeshPrefixConfig {
+                    prefix,
+                    flags: BrFlags::default()
+                        .with(BrFlags::ON_MESH, true)
+                        .with(BrFlags::DP, true)
+                        .with(BrFlags::PREFERRED, true),
+                    stable: true,
+                };
+                if let Err(e) = inst.publish_on_mesh_prefix(cfg, now) {
+                    log::warn!("publish domain prefix: {e:?}");
+                }
+            }
+        });
         log::info!(
             "Backbone Router role enabled (Primary once the Leader elects it; \
-             backbone-link bridging is WIP — ADR 0004)"
+             Domain Prefix {}/{}; backbone ND proxy on {})",
+            domain.prefix,
+            domain.prefix_len,
+            args.backbone()
         );
     }
 
@@ -892,6 +914,56 @@ async fn main() -> Result<()> {
                         if st != last {
                             log::info!("Backbone Router state: {st}");
                             last = st;
+                        }
+                    }
+                });
+            }
+
+            // Backbone ND proxy (ADR 0004, step 2): keep the defended-DUA set in
+            // sync with the Primary's ND-proxy table and answer backbone
+            // Neighbor Solicitations for those DUAs with proxy NAs.
+            if backbone_router {
+                let backbone_if = args.backbone().to_string();
+                tokio::task::spawn_local(async move {
+                    let nd = match rs_thread_br::backbone_nd::NdProxySocket::open(&backbone_if) {
+                        Ok(nd) => nd,
+                        Err(e) => {
+                            log::warn!(
+                                "backbone ND proxy disabled: cannot open raw ICMPv6 socket on \
+                                 {backbone_if}: {e} (needs CAP_NET_RAW / root)"
+                            );
+                            return;
+                        }
+                    };
+                    log::info!("backbone ND proxy on {backbone_if} (MAC {:02x?})", nd.mac());
+                    let mut defended: HashSet<std::net::Ipv6Addr> = HashSet::new();
+                    loop {
+                        tokio::select! {
+                            _ = rsthread.wait_changed() => {
+                                let want: HashSet<std::net::Ipv6Addr> = rsthread
+                                    .with(|inst, _| inst.bbr_proxied_duas())
+                                    .into_iter()
+                                    .collect();
+                                for a in want.difference(&defended) {
+                                    match nd.join_dua(*a) {
+                                        Ok(()) => log::info!("backbone ND: defending DUA {a}"),
+                                        Err(e) => log::warn!("backbone ND: join {a}: {e}"),
+                                    }
+                                }
+                                for a in defended.difference(&want) {
+                                    let _ = nd.leave_dua(*a);
+                                }
+                                defended = want;
+                            }
+                            recvd = nd.recv_ns() => match recvd {
+                                Ok(Some((ns, from))) if defended.contains(&ns.target) => {
+                                    if let Err(e) = nd.send_proxy_na(ns.target, from).await {
+                                        log::warn!("backbone ND: send NA: {e}");
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(e) => log::warn!("backbone ND: recv: {e}"),
+                            },
                         }
                     }
                 });
