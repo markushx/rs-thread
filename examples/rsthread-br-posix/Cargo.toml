@@ -28,7 +28,7 @@ rest = ["dep:axum", "dep:serde", "dep:serde_json"]
 [dependencies]
 rs-thread-embassy = { workspace = true, features = ["log"] }
 # Extra instance features the embassy facade does not expose as its own.
-rs-thread-instance = { workspace = true, features = ["srp-server", "host-interface", "log"] }
+rs-thread-instance = { workspace = true, features = ["srp-server", "bbr-server", "host-interface", "log"] }
 rs-thread-platform = { workspace = true }
 rs-thread-core = { workspace = true }
 rs-thread-br = { workspace = true }
