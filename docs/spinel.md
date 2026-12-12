@@ -132,7 +132,10 @@ the run is cut after 60 s):
 `cargo build --release --bin rcp --features rcp` (target dir
 `$CARGO_TARGET_DIR/fw`, see the example's `.cargo/config.toml`). The
 nRF52840 radio behind Spinel on UARTE0 (the DK's VCOM port, TX P0.06 / RX
-P0.08, 460800 8N1, no flow control). Not flashed or run yet.
+P0.08, 460800 8N1, no flow control). Hardware-verified on 2026-12-11: flashed
+to a DK over the J-Link (`probe-rs download --chip nRF52840_xxAA`) and driven by
+the rs-thread border router `rsthread-br-posix` over the VCOM Spinel link — the
+all-rs-thread host + RCP path.
 
 | | size |
 |---|---|
@@ -149,9 +152,10 @@ Host side: `spinel+hdlc+uart:///dev/cu.usbmodemXXXX?uart-baudrate=460800`.
 2. Interop with a second device (the nRF52840 DK light or an OpenThread
    node): attach both ways, ping, an energy scan; look at ACK timing at
    460800 baud and RX ring overflow at 1024 bytes under load.
-3. `ot-br-posix` on the Mac with the RCP in place of the OpenThread RCP of the
-   border router (`docs/thread-border-router.md`), SRP registration and a
-   Matter commissioning through it.
+3. Border router on the Mac with the DK RCP in place of the OpenThread RCP:
+   done with the rs-thread `rsthread-br-posix` daemon (2026-12-11); still to do
+   with OpenThread's `ot-br-posix` (`docs/thread-border-router.md`), plus SRP
+   registration and a Matter commissioning through it.
 4. CSL and link metrics probing (`RCP_ENH_ACK_PROBING`): enhanced ACK
    handling in the RCP engine and the CSL IE phase of CSL child frames.
 5. USB CDC ACM transport for the nRF52840 Dongle (`Transport` over
