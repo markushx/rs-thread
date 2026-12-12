@@ -40,6 +40,8 @@ extern crate std;
 
 pub mod address;
 #[cfg(all(feature = "ftd", feature = "bbr"))]
+pub mod backbone;
+#[cfg(all(feature = "ftd", feature = "bbr"))]
 pub mod bbr_server;
 #[cfg(feature = "bbr")]
 pub mod dua;

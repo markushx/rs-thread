@@ -8,10 +8,12 @@
 //! Multicast Listener registrations (`/n/mr`) of the Thread network and
 //! answers on the Backbone anycast locator address `0xfc38`.
 //!
-//! The Backbone Link is not implemented: there is no DAD on the link, no
-//! ND proxying of the registered Domain Unicast Addresses, no Backbone
-//! Query / Answer and no multicast routing to the link; the registrations
-//! are answered from the local tables.
+//! The Backbone Link bridging lives host-side in `rs-thread-br` (ADR 0004):
+//! ND proxying of the registered Domain Unicast Addresses is wired there
+//! (step 2), and the sans-IO Backbone Query / Answer handlers
+//! ([`BbrServer::handle_backbone_query`], [`BbrServer::handle_backbone_answer`])
+//! are here (step 3). Multicast routing to the link is still to come; absent
+//! a backbone answer, registrations are served from the local tables.
 //!
 //! The state is sans-IO: the Network Data and time go in, the
 //! [`ServiceAction`] to apply to the local Network Data comes out.
@@ -21,9 +23,10 @@ use core::net::Ipv6Addr;
 use heapless::Vec;
 use rand_core::Rng;
 use rs_thread_core::time::{Duration, Instant};
-use rs_thread_core::types::Iid;
+use rs_thread_core::types::{Iid, Rloc16};
 use rs_thread_core::{Error, Result};
 
+use crate::backbone::{self, BACKBONE_ANSWER_MAX, BackboneAnswer};
 use crate::dua::build_dua_status;
 use crate::mlr::{MAX_MLR_ADDRESSES, build_mlr_response};
 use crate::netdata::backbone::{
@@ -188,6 +191,18 @@ impl NdProxyTable {
         self.v.iter()
     }
 
+    /// The entry for the DUA with this IID, if any.
+    pub fn get(&self, address_iid: &Iid) -> Option<&NdProxy> {
+        self.v.iter().find(|p| p.address_iid == *address_iid)
+    }
+
+    /// Remove the DUA with this IID. `true` if an entry was removed.
+    pub fn remove(&mut self, address_iid: &Iid) -> bool {
+        let before = self.v.len();
+        self.v.retain(|p| p.address_iid != *address_iid);
+        self.v.len() != before
+    }
+
     /// Remove everything.
     pub fn clear(&mut self) {
         self.v.clear();
@@ -205,6 +220,19 @@ pub enum Reply {
     /// An empty acknowledgment with this CoAP code (reference device test
     /// hook `bbr mgmt dua <code>` with a code of 128 or more).
     Empty(u8),
+}
+
+/// The outcome of handling a Backbone Answer (`b/ba`) from a peer BBR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackboneConflict {
+    /// Nothing to do: the answer is about a DUA we do not proxy, or it
+    /// confirms the device we already have.
+    None,
+    /// Another BBR owns this DUA for a different device (ML-EID): the DUA is
+    /// a duplicate on the backbone. The local proxy entry (with this IID) has
+    /// been removed; the caller should notify the registering device
+    /// (DUA.ntf with a `DUPLICATE` status).
+    Duplicate(Iid),
 }
 
 /// The Backbone Router service of this device.
@@ -595,6 +623,66 @@ impl BbrServer {
             Err(_) => Reply::Drop,
         }
     }
+
+    /// Handle a Backbone Query (`b/bq`) from a peer Backbone Router on the
+    /// backbone link (ADR 0004 step 3). If we are Primary and proxy the
+    /// queried DUA, returns an encoded Backbone Answer (`b/ba`) payload to
+    /// send back; otherwise `None`. `network_name` is this network's Thread
+    /// Network Name, carried in the answer. OT `Manager::HandleBackboneQuery`.
+    #[must_use]
+    pub fn handle_backbone_query(
+        &self,
+        payload: &[u8],
+        network_name: &str,
+    ) -> Option<Vec<u8, BACKBONE_ANSWER_MAX>> {
+        if !self.is_primary() {
+            return None;
+        }
+        let target = backbone::parse_backbone_query(payload).ok()?;
+        let iid = dua_iid(&target);
+        let proxy = self.proxies.get(&iid)?;
+        let ans = BackboneAnswer {
+            target,
+            rloc16: Rloc16(proxy.rloc16),
+            ml_eid: proxy.ml_iid,
+            // The ND proxy table does not track per-DUA transaction time yet;
+            // OT reports the time since the last registration here.
+            last_transaction_time: 0,
+            network_name: backbone::net_name(network_name),
+        };
+        backbone::backbone_answer_bytes(&ans)
+    }
+
+    /// Handle a Backbone Answer (`b/ba`) from a peer Backbone Router (ADR 0004
+    /// step 3). When it reports a DUA we proxy but for a *different* device
+    /// (ML-EID), the address is a duplicate on the backbone: the local proxy
+    /// entry is removed and [`BackboneConflict::Duplicate`] is returned so the
+    /// caller can notify the registering device. OT
+    /// `Manager::HandleBackboneAnswer`.
+    #[must_use]
+    pub fn handle_backbone_answer(&mut self, payload: &[u8]) -> BackboneConflict {
+        let Ok(ans) = backbone::parse_backbone_answer(payload) else {
+            return BackboneConflict::None;
+        };
+        let iid = dua_iid(&ans.target);
+        let conflict = self
+            .proxies
+            .get(&iid)
+            .is_some_and(|p| p.ml_iid != ans.ml_eid);
+        if conflict {
+            self.proxies.remove(&iid);
+            BackboneConflict::Duplicate(iid)
+        } else {
+            BackboneConflict::None
+        }
+    }
+}
+
+/// The interface identifier (low 64 bits) of a Domain Unicast Address.
+fn dua_iid(target: &Ipv6Addr) -> Iid {
+    let mut iid = [0u8; 8];
+    iid.copy_from_slice(&target.octets()[8..]);
+    Iid(iid)
 }
 
 impl Default for BbrServer {
