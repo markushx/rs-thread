@@ -8,6 +8,17 @@ All crates of the workspace share one version.
 The entries are generated with [git-cliff](https://git-cliff.org) from the
 commit messages (`cliff.toml`).
 
+## 0.1.2 - 2026-12-13
+
+Maintenance release: re-publishes the release artifacts after a CI fix. No
+library code changes since 0.1.1.
+
+### Fixed
+
+- Release workflow: build the nRF52840 `rcp` firmware with its required
+  `rcp` feature, so the signed `nrf52840-rcp.hex` / `.elf` assets are
+  produced (they were missing from the 0.1.1 GitHub release).
+
 ## 0.1.1 - 2026-12-12
 
 ### Added

@@ -1,7 +1,7 @@
 [package]
 name = "esp32c6-leader"
 description = "rs-thread FTD leader on ESP32-C6 DevKitC-1 or M5Stack NanoC6 (standalone firmware)"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 publish = false
 
