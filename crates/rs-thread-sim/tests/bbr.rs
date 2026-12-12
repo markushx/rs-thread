@@ -102,3 +102,71 @@ fn dua_and_mlr_registration_with_a_backbone_router_role() {
     }));
     assert_eq!(net.node(1).bbr_state(), LocalState::Disabled);
 }
+
+/// A peer Backbone Router on the backbone link queries a DUA this Primary
+/// proxies (which it answers), then advertises the same DUA for a *different*
+/// device (which is detected as a duplicate). Drives the `b/bq` / `b/ba`
+/// handlers (ADR 0004 step 3) through a node that became Primary via the
+/// protocol.
+#[test]
+fn backbone_query_and_answer_with_a_peer_bbr() {
+    use rs_thread_core::types::{Iid, Rloc16};
+    use rs_thread_mesh::backbone::{
+        BackboneAnswer, backbone_answer_bytes, build_backbone_query, net_name,
+        parse_backbone_answer,
+    };
+    use rs_thread_mesh::bbr_server::BackboneConflict;
+
+    let mut net = Network::new(&[Kind::Router, Kind::Router], 6);
+    net.medium.connect(0, 1, -60);
+    let ds = dataset(&mut net);
+    start(&mut net, 0, &ds);
+    assert!(net.run_until(secs(60), |n| role(n, 0) == Role::Leader));
+    net.with(1, |n, _| {
+        n.bbr_server().set_jitter(2);
+        n.router_config_mut().selection_jitter_secs = 1;
+        n.bbr_set_enabled(true);
+    });
+    start(&mut net, 1, &ds);
+    assert!(net.run_until(secs(30), |n| n.node(1).bbr_state() == LocalState::Primary));
+
+    // A DUA this BBR proxies for the device with ML-EID [1; 8].
+    let dua: Ipv6Addr = "fd00:abcd::1122:3344:5566:7788".parse().unwrap();
+    let iid = Iid([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]);
+    net.with(1, |n, _| {
+        n.bbr_server()
+            .proxies
+            .register(iid, Iid([1; 8]), 0x4401)
+            .unwrap();
+    });
+
+    // A peer BBR asks who owns the DUA: the Primary answers.
+    let mut qbuf = [0u8; 32];
+    let qn = build_backbone_query(&dua, &mut qbuf).unwrap();
+    net.with(1, |n, _| {
+        let answer = n
+            .bbr_server()
+            .handle_backbone_query(&qbuf[..qn], "OpenTrust")
+            .expect("a proxied DUA is answered");
+        let ans = parse_backbone_answer(&answer).unwrap();
+        assert_eq!(ans.target, dua);
+        assert_eq!(ans.rloc16, Rloc16(0x4401));
+    });
+
+    // The peer then claims the DUA for a different device: a backbone duplicate.
+    let peer = BackboneAnswer {
+        target: dua,
+        rloc16: Rloc16(0x0800),
+        ml_eid: Iid([9; 8]),
+        last_transaction_time: 3,
+        network_name: net_name("Peer"),
+    };
+    let bytes = backbone_answer_bytes(&peer).unwrap();
+    net.with(1, |n, _| {
+        assert_eq!(
+            n.bbr_server().handle_backbone_answer(&bytes),
+            BackboneConflict::Duplicate(iid)
+        );
+        assert!(!n.bbr_server().proxies.is_registered(&iid));
+    });
+}

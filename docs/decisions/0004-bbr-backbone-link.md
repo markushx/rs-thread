@@ -81,6 +81,10 @@ implemented:
 5. **Backbone RA ingestion** (the existing `routing.rs` TODO) and **tests** —
    extend `rs-thread-sim/tests/bbr.rs` with a backbone peer, and interop
    against `ot-br-posix` acting as a second BBR.
+   *(Partly done: `rs_thread_br::routing::parse_ra` reads PIO / RIO prefixes
+   from a received RA, unit-tested, and `rs-thread-sim/tests/bbr.rs` gains a
+   backbone-peer test for the `b/bq` / `b/ba` handlers. Wiring the RA receive
+   socket into Network Data and live `ot-br-posix` interop remain.)*
 
 ## Scope / non-goals
 

@@ -10,8 +10,11 @@
 //!    OMR prefix, so that backbone hosts route Thread-bound traffic through this
 //!    border router.
 //!
-//! 3. **Backbone RA ingestion** (not yet implemented) — listening for RAs from
-//!    other backbone routers and pushing their prefixes into Thread Network Data.
+//! 3. **Backbone RA ingestion** — [`parse_ra`] reads the Prefix Information
+//!    (RFC 4861) and Route Information (RFC 4191) options out of a Router
+//!    Advertisement received from another backbone router (ADR 0004 step 5).
+//!    Wiring the receive socket and pushing the learned routes into Thread
+//!    Network Data is still to come.
 //!
 //! # Sending RAs
 //!
@@ -276,5 +279,167 @@ async fn send_ra(
             Ok(result) => return result,
             Err(_would_block) => continue,
         }
+    }
+}
+
+// ── Backbone RA ingestion (ADR 0004 step 5) ─────────────────────────────────
+
+/// What kind of destination a Router Advertisement option describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrefixKind {
+    /// An on-link prefix (Prefix Information Option, RFC 4861 §4.6.2).
+    OnLink,
+    /// A more-specific route (Route Information Option, RFC 4191 §2.3).
+    Route,
+}
+
+/// A prefix or route learned from a received Router Advertisement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiscoveredPrefix {
+    /// The advertised prefix (bits beyond `prefix_len` are zero).
+    pub prefix: Ipv6Addr,
+    /// Prefix length, in bits.
+    pub prefix_len: u8,
+    /// Lifetime in seconds (0 withdraws the prefix / route).
+    pub lifetime: u32,
+    /// Whether it came from a PIO (on-link) or a RIO (route).
+    pub kind: PrefixKind,
+}
+
+/// A parsed Router Advertisement: the information a Backbone Router ingests
+/// from the backbone link (ADR 0004 step 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RaInfo {
+    /// Default-router lifetime, in seconds (0 means not a default router).
+    pub router_lifetime: u16,
+    /// The Prefix Information and Route Information options, in order.
+    pub prefixes: Vec<DiscoveredPrefix>,
+}
+
+/// Parses an ICMPv6 Router Advertisement (the ICMPv6 message without the IPv6
+/// header, as an `IPPROTO_ICMPV6` raw socket delivers it), extracting its
+/// Prefix Information (RFC 4861) and Route Information (RFC 4191) options.
+/// Unknown options and options with an implausible length are skipped.
+/// Returns `None` if `pkt` is not a well-formed Router Advertisement.
+pub fn parse_ra(pkt: &[u8]) -> Option<RaInfo> {
+    // RA header: type (134), code (0), checksum, cur-hop-limit, flags,
+    // router lifetime (bytes 6..8), reachable time, retrans timer = 16 bytes.
+    if pkt.len() < 16 || pkt[0] != 134 || pkt[1] != 0 {
+        return None;
+    }
+    let router_lifetime = u16::from_be_bytes([pkt[6], pkt[7]]);
+    let mut prefixes = Vec::new();
+    let mut i = 16;
+    while i + 2 <= pkt.len() {
+        let olen = usize::from(pkt[i + 1]) * 8;
+        if olen == 0 || i + olen > pkt.len() {
+            break;
+        }
+        let opt = &pkt[i..i + olen];
+        match opt[0] {
+            // Prefix Information Option (type 3, 32 bytes).
+            3 if olen >= 32 => {
+                let mut a = [0u8; 16];
+                a.copy_from_slice(&opt[16..32]);
+                prefixes.push(DiscoveredPrefix {
+                    prefix: Ipv6Addr::from(a),
+                    prefix_len: opt[2],
+                    lifetime: u32::from_be_bytes([opt[4], opt[5], opt[6], opt[7]]),
+                    kind: PrefixKind::OnLink,
+                });
+            }
+            // Route Information Option (type 24): the prefix is 0, 8 or 16
+            // bytes, so the option is 8, 16 or 24 bytes.
+            24 if olen >= 8 => {
+                let prefix_len = opt[2];
+                let n = usize::from(prefix_len).div_ceil(8).min(olen - 8).min(16);
+                let mut a = [0u8; 16];
+                a[..n].copy_from_slice(&opt[8..8 + n]);
+                prefixes.push(DiscoveredPrefix {
+                    prefix: Ipv6Addr::from(a),
+                    prefix_len,
+                    lifetime: u32::from_be_bytes([opt[4], opt[5], opt[6], opt[7]]),
+                    kind: PrefixKind::Route,
+                });
+            }
+            _ => {}
+        }
+        i += olen;
+    }
+    Some(RaInfo {
+        router_lifetime,
+        prefixes,
+    })
+}
+
+#[cfg(test)]
+mod ra_tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_route_information_option() {
+        let src: Ipv6Addr = "fe80::1".parse().unwrap();
+        let omr = OmrPrefix {
+            prefix: "fd11:2233:4455:6677::".parse().unwrap(),
+            prefix_len: 64,
+        };
+        let pkt = build_ra_rio(src, omr);
+        let ra = parse_ra(&pkt).expect("valid RA");
+        assert_eq!(ra.router_lifetime, 0);
+        assert_eq!(ra.prefixes.len(), 1);
+        let p = ra.prefixes[0];
+        assert_eq!(p.kind, PrefixKind::Route);
+        assert_eq!(p.prefix, omr.prefix);
+        assert_eq!(p.prefix_len, 64);
+        assert_eq!(p.lifetime, ROUTE_LIFETIME_SECS);
+    }
+
+    #[test]
+    fn reads_a_prefix_information_option() {
+        let mut pkt = [0u8; 48];
+        pkt[0] = 134;
+        pkt[6..8].copy_from_slice(&1800u16.to_be_bytes()); // router lifetime
+        pkt[16] = 3; // PIO
+        pkt[17] = 4; // length (32 bytes)
+        pkt[18] = 64; // /64
+        pkt[19] = 0x80; // L (on-link) flag
+        pkt[20..24].copy_from_slice(&3600u32.to_be_bytes()); // valid lifetime
+        let prefix: Ipv6Addr = "2001:db8:abcd:1::".parse().unwrap();
+        pkt[32..48].copy_from_slice(&prefix.octets());
+        let ra = parse_ra(&pkt).unwrap();
+        assert_eq!(ra.router_lifetime, 1800);
+        assert_eq!(ra.prefixes.len(), 1);
+        let p = ra.prefixes[0];
+        assert_eq!(p.kind, PrefixKind::OnLink);
+        assert_eq!(p.prefix, prefix);
+        assert_eq!(p.prefix_len, 64);
+        assert_eq!(p.lifetime, 3600);
+    }
+
+    #[test]
+    fn skips_unknown_options_and_keeps_order() {
+        let mut pkt = vec![0u8; 16];
+        pkt[0] = 134;
+        pkt.extend_from_slice(&[99, 1, 0, 0, 0, 0, 0, 0]); // unknown 8-byte option
+        let prefix: Ipv6Addr = "2001:db8:1::".parse().unwrap();
+        let mut rio = [0u8; 16];
+        rio[0] = 24; // RIO
+        rio[1] = 2; // 16 bytes
+        rio[2] = 64; // /64
+        rio[4..8].copy_from_slice(&900u32.to_be_bytes());
+        rio[8..16].copy_from_slice(&prefix.octets()[..8]);
+        pkt.extend_from_slice(&rio);
+        let ra = parse_ra(&pkt).unwrap();
+        assert_eq!(ra.prefixes.len(), 1);
+        assert_eq!(ra.prefixes[0].kind, PrefixKind::Route);
+        assert_eq!(ra.prefixes[0].prefix, prefix);
+        assert_eq!(ra.prefixes[0].lifetime, 900);
+    }
+
+    #[test]
+    fn rejects_non_router_advertisement() {
+        assert!(parse_ra(&[]).is_none());
+        // A Neighbor Solicitation (type 135), not an RA.
+        assert!(parse_ra(&[135, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).is_none());
     }
 }
