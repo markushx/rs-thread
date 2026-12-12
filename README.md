@@ -183,12 +183,16 @@ ot-ctl thread start
 
 ### Prebuilt binaries
 
-Tagged releases publish signed artifacts to **GitHub Releases**: the
-`rsthread-br-posix` binary for Linux (x86_64 / arm64, glibc and musl) and
-macOS (arm64 / x86_64), and the RCP firmware images (nRF52840 `.hex`/`.elf`,
-the Dongle DFU `.zip`, and the ESP32-C6 merged image). Each artifact ships a
-cosign keyless-Sigstore `*.sigstore.json` bundle and a `*.sha256`; verify a
-download with `cosign verify-blob`.
+Every tagged release publishes signed artifacts to
+[GitHub Releases](https://github.com/markushx/rs-thread/releases):
+
+- **`rsthread-br-posix`** — the POSIX border-router binary, for Linux
+  (x86_64 / arm64, glibc and musl) and macOS (arm64 / x86_64).
+- **nRF52840 RCP firmware** — `nrf52840-rcp.hex` / `nrf52840-rcp.elf`.
+- **ESP32-C6 RCP firmware** — a merged flashable image.
+
+Each artifact ships a cosign keyless-Sigstore `*.sigstore.json` bundle and a
+`*.sha256`; verify a download with `cosign verify-blob`.
 
 ## License
 
