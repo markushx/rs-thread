@@ -180,3 +180,62 @@ jobs:
             nrf52840-rcp.hex nrf52840-rcp.hex.sigstore.json \
             nrf52840-rcp.elf nrf52840-rcp.elf.sigstore.json \
             nrf52840-rcp.sha256 --clobber
+
+  # ESP32-C6 RCP (Spinel radio co-processor) firmware. Built from the detached
+  # example package (its .cargo/config.toml supplies the riscv32imac target,
+  # linkall.x and defmt flags), with the target dir redirected to a writable
+  # path. The ELF is turned into a merged flashable image (bootloader +
+  # partition table + app, by espflash 4.x — espflash 3.x writes a bootloader
+  # that does not start esp-hal 1.x images) and signed. ESP has no DFU zip; the
+  # merged .bin is the installable equivalent of the Nordic DFU package. The
+  # riscv32imac target builds with the standard rustup target — no C toolchain
+  # or llvm-ar shim (that is an nRF/macOS-only workaround).
+  firmware-rcp-esp:
+    name: ESP32-C6 RCP firmware
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.95"
+          targets: riscv32imac-unknown-none-elf
+      - name: espflash dependencies
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
+      # espflash 4.x: 3.x writes a bootloader that does not start esp-hal 1.x
+      # images (CLAUDE.md).
+      - run: cargo install espflash --locked
+      - name: Build + merged image
+        run: |
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/fw-esp"
+          ( cd examples/esp32c6-leader && cargo build --release --bin rcp --features rcp )
+          ELF="$CARGO_TARGET_DIR/riscv32imac-unknown-none-elf/release/rcp"
+          cp "$ELF" esp32c6-rcp.elf
+          # Merged flashable image: bootloader (0x0) + partition table + app,
+          # written at offset 0 with `espflash write-bin 0x0 esp32c6-rcp.bin`
+          # or `espflash flash esp32c6-rcp.elf`.
+          espflash save-image --chip esp32c6 --merge "$ELF" esp32c6-rcp.bin
+          # Raw application image (for flashing the app partition alone).
+          espflash save-image --chip esp32c6 "$ELF" esp32c6-rcp-app.bin
+      - name: Checksums
+        run: |
+          sha256sum \
+            esp32c6-rcp.bin esp32c6-rcp-app.bin esp32c6-rcp.elf \
+            > esp32c6-rcp.sha256
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - name: Sign (cosign keyless)
+        run: |
+          cosign sign-blob --yes esp32c6-rcp.bin --bundle esp32c6-rcp.bin.sigstore.json
+          cosign sign-blob --yes esp32c6-rcp.elf --bundle esp32c6-rcp.elf.sigstore.json
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            esp32c6-rcp.bin esp32c6-rcp.bin.sigstore.json \
+            esp32c6-rcp-app.bin \
+            esp32c6-rcp.elf esp32c6-rcp.elf.sigstore.json \
+            esp32c6-rcp.sha256 --clobber

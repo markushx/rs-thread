@@ -83,6 +83,113 @@ hardware backend (`rs_thread_core::crypto::CryptoBackend`).
 The OpenThread submodule is only needed for `tools/openthread-sys`:
 `git submodule update --init`.
 
+## Examples: firmware and border router
+
+`examples/` holds runnable device firmware and a host border-router daemon:
+
+| Path | What it is |
+|------|------------|
+| `examples/nrf52840-leader` | nRF52840 firmware: a `node`/`cli` Thread node and an `rcp` radio co-processor (DK VCOM UART or Dongle USB) |
+| `examples/nrf52840-light`  | nRF52840 Matter light (Thread + BLE commissioning) |
+| `examples/esp32c6-leader`  | ESP32-C6 firmware: a `cli` Thread node and an `rcp` radio co-processor (UART0 Spinel) |
+| `examples/esp32c6-light`   | ESP32-C6 Matter light |
+| `examples/rsthread-br-posix` | Host Thread Border Router daemon — a drop-in `otbr-agent` replacement that drives an RCP over Spinel |
+
+Toolchains and board-specific prerequisites (cross targets, the macOS
+`llvm-ar` shim for the nRF 802.15.4 C driver, `probe-rs`, `espflash`) are
+documented in [CLAUDE.md](CLAUDE.md).
+
+### Build the RCP firmware
+
+An RCP ("radio co-processor") turns a board into a bare IEEE 802.15.4 radio
+that a host border router drives over a serial [Spinel](https://github.com/openthread/openthread/blob/main/src/lib/spinel/README.md)
+link:
+
+```sh
+# nRF52840 DK — UART Spinel on the J-Link VCOM port (460800 8N1); flash with probe-rs
+cd examples/nrf52840-leader
+cargo run --release --bin rcp --features rcp            # build + flash + stream RTT logs
+
+# nRF52840 Dongle (PCA10059) — USB CDC-ACM Spinel, flashed via the USB Open Bootloader.
+# Build, objcopy to .hex, wrap in a DFU .zip and flash with nrfutil (see CLAUDE.md).
+cargo build --release --bin rcp --features rcp,dongle   # experimental: USB enumeration is WIP
+
+# ESP32-C6 — UART0 Spinel (TX GPIO16, RX GPIO17, 460800 8N1); flash with espflash 4.x
+cd examples/esp32c6-leader
+cargo build --release --bin rcp --features rcp
+espflash flash --chip esp32c6 \
+  <target-dir>/riscv32imac-unknown-none-elf/release/rcp
+```
+
+### Build the border router daemon
+
+`rsthread-br-posix` is pure Rust (no C/OpenThread dependencies) and builds for
+Linux and macOS:
+
+```sh
+cargo build --release -p rsthread-br-posix --bin rsthread-br-posix
+```
+
+### Run a border router against an RCP
+
+```text
+RCP firmware (MCU)  ⇄ serial ⇄  border router (host)  ⇄  IPv6 network
+```
+
+Pick the Spinel URL for your board. The host device node varies —
+`/dev/ttyACM*` or `/dev/ttyUSB*` on Linux, `/dev/cu.usbmodem*` /
+`/dev/cu.usbserial*` on macOS:
+
+| Board / RCP | Spinel URL |
+|-------------|------------|
+| nRF52840 DK (VCOM UART)   | `spinel+hdlc+uart:///dev/ttyACM0?uart-baudrate=460800` |
+| nRF52840 Dongle (USB CDC) | `spinel+hdlc+uart:///dev/ttyACM0` (baud irrelevant over USB) |
+| ESP32-C6 (UART0 bridge)   | `spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800` |
+
+The same RCP firmware works under either host below.
+
+**Option A — `rsthread-br-posix` (this repo, pure Rust).** It mirrors the
+`otbr-agent` command line and needs `CAP_NET_ADMIN`/root to open its TUN
+interface (on macOS the TUN device is `utunN`, so pass `-I utun9`):
+
+```sh
+# join an existing network (auto-attach is the default)
+sudo rsthread-br-posix -I wpan0 -B eth0 \
+  'spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800'
+
+# or form a new network immediately as leader on channel 15
+sudo rsthread-br-posix --become-leader --channel 15 \
+  'spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800'
+
+# or inject an existing dataset (hex TLVs, e.g. ot-cli's `dataset convert`)
+sudo rsthread-br-posix --dataset <HEX> \
+  'spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800'
+```
+
+**Option B — OpenThread `otbr-agent` (ot-br-posix).** Build/install
+[ot-br-posix](https://github.com/openthread/ot-br-posix), then point it at the
+same RCP and drive it with `ot-ctl`:
+
+```sh
+otbr-agent -I wpan0 -B eth0 \
+  'spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800'
+
+# in another shell:
+ot-ctl dataset init new
+ot-ctl dataset commit active
+ot-ctl ifconfig up
+ot-ctl thread start
+```
+
+### Prebuilt binaries
+
+Tagged releases publish signed artifacts to **GitHub Releases**: the
+`rsthread-br-posix` binary for Linux (x86_64 / arm64, glibc and musl) and
+macOS (arm64 / x86_64), and the RCP firmware images (nRF52840 `.hex`/`.elf`,
+the Dongle DFU `.zip`, and the ESP32-C6 merged image). Each artifact ships a
+cosign keyless-Sigstore `*.sigstore.json` bundle and a `*.sha256`; verify a
+download with `cosign verify-blob`.
+
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE). The vendored OpenThread sources are BSD-3-Clause.

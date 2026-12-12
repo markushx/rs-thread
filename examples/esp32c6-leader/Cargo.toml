@@ -51,6 +51,13 @@ cryptobench = ["rs-thread-core/conformance", "rs-thread-core/bench", "rs-thread-
 # RTT (view with `espflash --monitor --log-format defmt`).
 log-serial = ["esp-println/defmt-espflash"]
 
+# RCP firmware (`rcp` binary): the ESP32-C6 802.15.4 radio behind HDLC-lite
+# framed Spinel, served by `rs_thread_ncp::rcp::Rcp`. The Spinel link runs on
+# UART0 (binary, no logging); defmt/RTT logging stays on USB-Serial-JTAG. An
+# OpenThread posix host (`ot-br-posix`, `ot-cli`) drives it over
+# `spinel+hdlc+uart:///dev/cu.usbserial-…?uart-baudrate=460800`.
+rcp = ["dep:rs-thread-ncp"]
+
 # Factory-reset-on-every-boot (test aid, same as nRF example).
 test-factory-reset = []
 
@@ -64,6 +71,8 @@ rs-thread-cli      = { path = "../../crates/rs-thread-cli",      default-feature
 # rs-matter's crypto traits: known-answer check of `EspMatterCrypto` in `cryptobench`.
 rs-matter          = { version = "0.5.1", default-features = false, features = ["rustcrypto"], optional = true }
 rs-thread-esp      = { path = "../../crates/rs-thread-esp",      features = ["esp32c6", "defmt"] }
+# Device-side Spinel RCP (`rcp` binary); gated by the `rcp` feature.
+rs-thread-ncp      = { path = "../../crates/rs-thread-ncp",      features = ["defmt"], optional = true }
 
 # ESP32-C6 HAL, scheduler and drivers (the set esp-rs/openthread uses).
 # `unstable` is required by the 802.15.4 driver in esp-radio.
@@ -104,6 +113,11 @@ required-features = ["cli"]
 name = "cryptobench"
 path = "src/bin/cryptobench.rs"
 required-features = ["cryptobench"]
+
+[[bin]]
+name = "rcp"
+path = "src/bin/rcp.rs"
+required-features = ["rcp"]
 
 [profile.release]
 opt-level     = "s"
