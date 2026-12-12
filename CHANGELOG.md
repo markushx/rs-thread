@@ -8,6 +8,12 @@ All crates of the workspace share one version.
 The entries are generated with [git-cliff](https://git-cliff.org) from the
 commit messages (`cliff.toml`).
 
+## 0.1.2 - 2026-12-12
+
+### Fixed
+
+- **ci**: Build the nRF52840 rcp binary with its required feature
+
 ## 0.1.1 - 2026-12-12
 
 ### Added
