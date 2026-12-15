@@ -1244,7 +1244,7 @@ dependencies = [
 
 [[package]]
 name = "nrf52840-leader"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -1500,7 +1500,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-cli"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "heapless 0.9.4",
  "rand_core 0.10.1",
@@ -1516,7 +1516,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-coap"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "rand_core 0.10.1",
@@ -1526,7 +1526,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-core"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "aes",
  "cmac",
@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-dns"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "heapless 0.9.4",
@@ -1552,7 +1552,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-dtls"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "rand_core 0.10.1",
@@ -1564,7 +1564,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-embassy"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "embassy-futures",
@@ -1583,7 +1583,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-flash"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "critical-section",
  "defmt",
@@ -1595,7 +1595,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-instance"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "heapless 0.9.4",
@@ -1614,7 +1614,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-lowpan"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "rs-thread-core",
@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-mac"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "embassy-futures",
@@ -1635,7 +1635,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-mesh"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "heapless 0.9.4",
@@ -1650,7 +1650,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-meshcop"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "heapless 0.9.4",
@@ -1667,7 +1667,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-mle"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "heapless 0.9.4",
@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-ncp"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "embassy-futures",
@@ -1693,7 +1693,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-net"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
  "rand_core 0.10.1",
@@ -1703,7 +1703,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-nrf"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "critical-section",
  "defmt",
@@ -1723,7 +1723,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-platform"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "bitflags 2.13.2",
  "defmt",
@@ -1734,7 +1734,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thread-spinel"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "defmt",
 ]
