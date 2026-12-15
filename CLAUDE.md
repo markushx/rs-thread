@@ -33,6 +33,12 @@ The `radio-nrf802154` backend of `rs-thread-nrf` (the default of the
 
 - the `thumbv7em-none-eabihf` target, `clang`, `cmake`, Rust 1.93+, and
   `probe-rs` to flash (the examples' `cargo run` runner);
+- on **Linux** (e.g. CI), `libclang-dev` for bindgen, and
+  `BINDGEN_EXTRA_CLANG_ARGS=-I$(clang -print-resource-dir)/include` so
+  bindgen's clang finds its freestanding `stdint.h` when it parses the
+  Nordic/CMSIS headers for the bare-metal target — without it the build fails
+  with `unknown type name 'uint32_t'` in `cmsis_gcc.h` (macOS gets these
+  headers from the SDK);
 - `flip-link` (`cargo install flip-link`) for `nrf52840-light`: its
   `.cargo/config.toml` uses it as the linker so a stack overflow faults
   cleanly instead of corrupting memory. It is a safety net, not a fix: the
