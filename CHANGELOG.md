@@ -8,6 +8,18 @@ All crates of the workspace share one version.
 The entries are generated with [git-cliff](https://git-cliff.org) from the
 commit messages (`cliff.toml`).
 
+## 0.1.3 - 2026-12-15
+
+### Added
+
+- **nrf**: NRF52840 Dongle RCP firmware (USB CDC-ACM Spinel) + DFU zip
+
+### Fixed
+
+- **ci**: Give bindgen clang's freestanding headers for the nRF RCP build
+- **nrf**: Drive USB power-up from real hardware state on the Dongle RCP
+- **nrf**: Make the Dongle USB RCP enumerate and talk Spinel
+
 ## 0.1.2 - 2026-12-12
 
 ### Fixed
