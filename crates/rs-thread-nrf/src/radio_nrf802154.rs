@@ -48,12 +48,21 @@ bind_interrupts!(
 /// radio is in use.
 pub type Mpsl = MultiprotocolServiceLayer<'static>;
 
-/// Accuracy of the LF clock (the DK's 32.768 kHz crystal), in ppm.
+/// Accuracy of the LF clock reported to MPSL / CSL, in ppm: the DK's
+/// 32.768 kHz crystal (LFXO), or the internal RC oscillator on boards without
+/// a crystal (feature `lf-rc`).
+#[cfg(not(feature = "lf-rc"))]
 const LFCLK_ACCURACY_PPM: u8 = 20;
+// Calibrated internal RC (recalibrated against HFCLK); fits the u8 the CSL
+// accuracy is reported in.
+#[cfg(feature = "lf-rc")]
+const LFCLK_ACCURACY_PPM: u8 = 250;
 
 /// Initialise MPSL with the 32.768 kHz crystal as the LF clock source (as on
-/// the nRF52840 DK and most modules), with one timeslot session for the flash
-/// driver ([`take_flash`](crate::take_flash)).
+/// the nRF52840 DK and most modules) — or, with feature `lf-rc`, the internal
+/// RC oscillator for boards that have no crystal (the nRF52840 Dongle /
+/// PCA10059); with one timeslot session for the flash driver
+/// ([`take_flash`](crate::take_flash)).
 ///
 /// MPSL manages the HF and LF clocks from here on; the application must not
 /// stop them. `embassy_nrf::init` is expected to run before with its default
@@ -67,10 +76,26 @@ pub fn init_mpsl(
     ppi_ch30: Peri<'static, peripherals::PPI_CH30>,
     ppi_ch31: Peri<'static, peripherals::PPI_CH31>,
 ) -> Result<Mpsl, nrf_802154::MpslError> {
+    // LF clock source. Default: the external 32.768 kHz crystal (LFXO), on the
+    // DK and most modules. Feature `lf-rc`: the internal RC oscillator,
+    // required on boards with no crystal (the nRF52840 Dongle / PCA10059) — with
+    // LFXO selected there MPSL blocks forever in init waiting for the absent
+    // crystal to start, so the firmware never runs. The RC oscillator is
+    // recalibrated against HFCLK every `rc_ctiv` * 250 ms (and on a temperature
+    // change of >0.5 °C every `rc_temp_ctiv` calibration intervals).
+    #[cfg(not(feature = "lf-rc"))]
     let lfclk = nrf_mpsl::raw::mpsl_clock_lfclk_cfg_t {
         source: nrf_mpsl::raw::MPSL_CLOCK_LF_SRC_XTAL as u8,
         rc_ctiv: 0,
         rc_temp_ctiv: 0,
+        accuracy_ppm: u16::from(LFCLK_ACCURACY_PPM),
+        skip_wait_lfclk_started: nrf_mpsl::raw::MPSL_DEFAULT_SKIP_WAIT_LFCLK_STARTED != 0,
+    };
+    #[cfg(feature = "lf-rc")]
+    let lfclk = nrf_mpsl::raw::mpsl_clock_lfclk_cfg_t {
+        source: nrf_mpsl::raw::MPSL_CLOCK_LF_SRC_RC as u8,
+        rc_ctiv: 16,
+        rc_temp_ctiv: 2,
         accuracy_ppm: u16::from(LFCLK_ACCURACY_PPM),
         skip_wait_lfclk_started: nrf_mpsl::raw::MPSL_DEFAULT_SKIP_WAIT_LFCLK_STARTED != 0,
     };

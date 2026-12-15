@@ -28,6 +28,11 @@ radio-embassy = []
 # sysgrok `nrf-802154` crate: hardware ACK, CSMA-CA, CSL, transmit security,
 # BLE coexistence. Needs `clang` and `cmake` to build, and Rust 1.93.
 radio-nrf802154 = ["dep:nrf-802154", "dep:nrf-mpsl", "dep:static_cell", "nrf-mpsl/critical-section-impl"]
+# Use the internal RC oscillator for MPSL's LF clock instead of the external
+# 32.768 kHz crystal, for boards without a crystal (nRF52840 Dongle / PCA10059).
+# Only meaningful with `radio-nrf802154` (MPSL owns the LF clock). Without it,
+# MPSL init blocks forever on such boards waiting for the absent crystal.
+lf-rc = []
 # `NrfCrypto` / `NrfAes128`: AES-128 on the ECB peripheral (through MPSL with
 # `radio-nrf802154`, direct registers with `radio-embassy`), the rest in
 # software; implements `rs_thread_instance::InstanceCrypto`.

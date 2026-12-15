@@ -56,7 +56,12 @@ rcp = ["dep:rs-thread-ncp"]
 # Nordic's USB Open Bootloader (application at 0x1000, see build.rs). Combine
 # with `rcp` (`--features rcp,dongle`); without it the `rcp` bin is the DK UART
 # build.
-dongle = ["rcp", "dep:embassy-usb"]
+dongle = ["rcp", "dep:embassy-usb", "rs-thread-nrf/lf-rc"]
+# Debug aid for the Dongle USB RCP: link bare-metal at 0x0 (no bootloader
+# offset, no vector-table relocation) so probe-rs can flash and boot it over
+# SWD/J-Link directly. Combine with `dongle` (`--features rcp,dongle,jlink`).
+# Overwrites the Dongle's MBR/bootloader; restore it later with a DFU flash.
+jlink = []
 
 # `cryptobench` binary: conformance suite + benchmark of the crypto backend
 # (`rs-thread-core` features `conformance`, `bench`, `ecjpake`); the other
