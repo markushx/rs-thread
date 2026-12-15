@@ -174,8 +174,17 @@ jobs:
           toolchain: "1.100"
           targets: thumbv7em-none-eabihf
           components: llvm-tools
-      - name: C toolchain for nrf-802154-sys
-        run: sudo apt-get update && sudo apt-get install -y clang cmake
+      - name: C toolchain + bindgen headers for nrf-802154-sys / nrf-mpsl-sys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake libclang-dev
+          # nrf-802154-sys and nrf-mpsl-sys run bindgen over the Nordic C
+          # headers cross-compiled for thumbv7em. bindgen's libclang must find
+          # clang's own freestanding headers (stdint.h / stddef.h); without them
+          # CMSIS fails to parse with "unknown type name 'uint32_t'". Add the
+          # clang resource-dir include to bindgen's clang args — it applies to
+          # both sys crates. (The local macOS build gets these from the SDK.)
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$(clang -print-resource-dir)/include" >> "$GITHUB_ENV"
       - run: cargo install cargo-binutils --locked
       - name: Build + objcopy
         run: |
@@ -257,3 +266,72 @@ jobs:
             esp32c6-rcp-app.bin \
             esp32c6-rcp.elf esp32c6-rcp.elf.sigstore.json \
             esp32c6-rcp.sha256 --clobber
+
+  # nRF52840 Dongle (PCA10059) RCP: USB CDC-ACM Spinel, application linked at
+  # 0x1000 behind Nordic's USB Open Bootloader. Same C/bindgen toolchain as the
+  # DK build (nrf-802154-sys + nrf-mpsl-sys). Additionally packaged as a Nordic
+  # DFU `.zip` (no SoftDevice -> --sd-req 0x00) for `nrfutil device program` /
+  # nRF Connect Programmer.
+  firmware-rcp-dongle:
+    name: nRF52840 Dongle RCP firmware
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100"
+          targets: thumbv7em-none-eabihf
+          components: llvm-tools
+      - name: C toolchain + bindgen headers for nrf-802154-sys / nrf-mpsl-sys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake libclang-dev
+          # bindgen's libclang needs the freestanding stdint.h (uint32_t etc.)
+          # from the compiler's own resource dir, or cmsis_gcc.h fails to parse.
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$(clang -print-resource-dir)/include" >> "$GITHUB_ENV"
+      - run: cargo install cargo-binutils --locked
+      - name: Build + objcopy
+        run: |
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/fw-dongle"
+          ( cd examples/nrf52840-leader && cargo build --release --bin rcp --features rcp,dongle )
+          ELF="$CARGO_TARGET_DIR/thumbv7em-none-eabihf/release/rcp"
+          rust-objcopy -O ihex "$ELF" nrf52840-dongle-rcp.hex
+          cp "$ELF" nrf52840-dongle-rcp.elf
+      - name: nrfutil (DFU package generator)
+        run: |
+          curl -L -o nrfutil \
+            https://files.nordicsemi.com/artifactory/swtools/external/nrfutil/executables/x86_64-unknown-linux-gnu/nrfutil
+          chmod +x nrfutil
+          # Provides the legacy `pkg generate` subcommand (nrfutil < 7.0.0).
+          ./nrfutil install nrf5sdk-tools
+      - name: Dongle DFU package
+        run: |
+          # No SoftDevice (802.15.4-only RCP) -> --sd-req 0x00; nRF52 -> hw 52.
+          ./nrfutil nrf5sdk-tools pkg generate \
+            --hw-version 52 --sd-req 0x00 \
+            --application nrf52840-dongle-rcp.hex --application-version 1 \
+            nrf52840-dongle-rcp.zip
+      - name: Checksums
+        run: |
+          sha256sum \
+            nrf52840-dongle-rcp.hex nrf52840-dongle-rcp.elf nrf52840-dongle-rcp.zip \
+            > nrf52840-dongle-rcp.sha256
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign (cosign keyless)
+        run: |
+          cosign sign-blob --yes nrf52840-dongle-rcp.hex --bundle nrf52840-dongle-rcp.hex.sigstore.json
+          cosign sign-blob --yes nrf52840-dongle-rcp.elf --bundle nrf52840-dongle-rcp.elf.sigstore.json
+          cosign sign-blob --yes nrf52840-dongle-rcp.zip --bundle nrf52840-dongle-rcp.zip.sigstore.json
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            nrf52840-dongle-rcp.hex nrf52840-dongle-rcp.hex.sigstore.json \
+            nrf52840-dongle-rcp.elf nrf52840-dongle-rcp.elf.sigstore.json \
+            nrf52840-dongle-rcp.zip nrf52840-dongle-rcp.zip.sigstore.json \
+            nrf52840-dongle-rcp.sha256 --clobber

@@ -7,6 +7,9 @@ use embassy_executor::Spawner;
 use embassy_nrf::gpio::{Input, Level, Output, OutputDrive, Pull};
 use rs_thread_nrf::{NrfRadio, NrfRng};
 
+/// The radio driver of the selected backend (re-exported for the binaries).
+pub use rs_thread_nrf::NrfRadio as Radio;
+
 /// The crypto backend of the firmware: AES-128 on the ECB peripheral with
 /// feature `hw-crypto`, software otherwise.
 #[cfg(feature = "hw-crypto")]
@@ -37,6 +40,17 @@ pub struct Board {
     pub button1: Input<'static>,
     /// Peripherals reserved for a serial console on the DK's VCOM port.
     pub uart: Uart,
+    /// The USB device peripheral, for the nRF52840 Dongle's CDC-ACM Spinel
+    /// link (the Dongle has no VCOM UART). The DK build omits it.
+    #[cfg(feature = "dongle")]
+    pub usbd: embassy_nrf::Peri<'static, embassy_nrf::peripherals::USBD>,
+    /// The MPSL handle, for the Dongle's USB link to keep the HF crystal (HFXO)
+    /// running (the USBD peripheral needs it; MPSL owns the clocks with the
+    /// `radio-nrf802154` backend and otherwise leaves HFXO off between radio
+    /// activity). With `radio-embassy` HFXO runs permanently from
+    /// `embassy_nrf::init`, so no handle is needed.
+    #[cfg(all(feature = "dongle", feature = "radio-nrf802154"))]
+    pub mpsl: &'static rs_thread_nrf::Mpsl,
     /// What the BLE stack needs next to the 802.15.4 radio: the MPSL handle
     /// and the PPI channels of the SoftDevice Controller.
     #[cfg(feature = "ble")]
@@ -139,6 +153,8 @@ pub fn init(_spawner: &Spawner) -> Board {
             rxd: p.P0_08,
             txd: p.P0_06,
         },
+        #[cfg(feature = "dongle")]
+        usbd: p.USBD,
     }
 }
 
@@ -181,6 +197,10 @@ pub fn init(spawner: &Spawner) -> Board {
             rxd: p.P0_08,
             txd: p.P0_06,
         },
+        #[cfg(feature = "dongle")]
+        usbd: p.USBD,
+        #[cfg(all(feature = "dongle", feature = "radio-nrf802154"))]
+        mpsl,
         #[cfg(feature = "ble")]
         ble: Ble {
             mpsl,
