@@ -174,8 +174,17 @@ jobs:
           toolchain: "1.95"
           targets: thumbv7em-none-eabihf
           components: llvm-tools
-      - name: C toolchain for nrf-802154-sys
-        run: sudo apt-get update && sudo apt-get install -y clang cmake
+      - name: C toolchain + bindgen headers for nrf-802154-sys / nrf-mpsl-sys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake libclang-dev
+          # nrf-802154-sys and nrf-mpsl-sys run bindgen over the Nordic C
+          # headers cross-compiled for thumbv7em. bindgen's libclang must find
+          # clang's own freestanding headers (stdint.h / stddef.h); without them
+          # CMSIS fails to parse with "unknown type name 'uint32_t'". Add the
+          # clang resource-dir include to bindgen's clang args — it applies to
+          # both sys crates. (The local macOS build gets these from the SDK.)
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$(clang -print-resource-dir)/include" >> "$GITHUB_ENV"
       - run: cargo install cargo-binutils --locked
       - name: Build + objcopy
         run: |
