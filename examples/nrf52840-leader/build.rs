@@ -46,7 +46,13 @@ __nvm_start = ORIGIN(FLASH) + LENGTH(FLASH);
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let memory_x = if env::var_os("CARGO_FEATURE_DONGLE").is_some() {
+    // Feature `jlink` forces the bare-metal (0x0) layout even for a `dongle`
+    // build, so the image can be flashed and booted directly over SWD by
+    // probe-rs for debugging — bypassing the Open Bootloader, which only starts
+    // an app its settings page validates (a J-Link flash does not update it).
+    let dongle = env::var_os("CARGO_FEATURE_DONGLE").is_some();
+    let jlink = env::var_os("CARGO_FEATURE_JLINK").is_some();
+    let memory_x = if dongle && !jlink {
         DONGLE_MEMORY_X
     } else {
         DK_MEMORY_X
@@ -55,5 +61,6 @@ fn main() {
     // Let cortex-m-rt's `link.x` find the generated `memory.x`.
     println!("cargo:rustc-link-search={}", out.display());
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_DONGLE");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_JLINK");
     println!("cargo:rerun-if-changed=build.rs");
 }

@@ -47,7 +47,7 @@ defmt::timestamp!("{=u64:us}", embassy_time::Instant::now().as_micros());
 // handler can fire through the stale VTOR in the meantime. (`cortex_m_rt`'s
 // `#[pre_init]` would run earlier but is deprecated.) We write the SCB VTOR
 // register (0xE000_ED08) directly.
-#[cfg(feature = "dongle")]
+#[cfg(all(feature = "dongle", not(feature = "jlink")))]
 #[inline(always)]
 fn relocate_vector_table() {
     const SCB_VTOR: *mut u32 = 0xE000_ED08 as *mut u32;
@@ -319,7 +319,12 @@ mod link {
         static CONFIG_DESC: StaticCell<[u8; 256]> = StaticCell::new();
         static BOS_DESC: StaticCell<[u8; 256]> = StaticCell::new();
         static MSOS_DESC: StaticCell<[u8; 256]> = StaticCell::new();
-        static CONTROL_BUF: StaticCell<[u8; 64]> = StaticCell::new();
+        // The control-transfer buffer must hold the largest descriptor served
+        // through it, including string descriptors (2 + 2 per UTF-16 unit). 64
+        // bytes is too small: the product string alone is a 64-byte descriptor,
+        // and embassy-usb panics ("control buffer too small") building it. 256
+        // leaves ample room for every string.
+        static CONTROL_BUF: StaticCell<[u8; 256]> = StaticCell::new();
         static STATE: StaticCell<State> = StaticCell::new();
 
         let mut builder = Builder::new(
@@ -328,15 +333,22 @@ mod link {
             CONFIG_DESC.init([0; 256]),
             BOS_DESC.init([0; 256]),
             MSOS_DESC.init([0; 256]),
-            CONTROL_BUF.init([0; 64]),
+            CONTROL_BUF.init([0; 256]),
         );
-        let class = CdcAcmClass::new(&mut builder, STATE.init(State::new()), MAX_PACKET as u16);
+        let mut class = CdcAcmClass::new(&mut builder, STATE.init(State::new()), MAX_PACKET as u16);
         let device = builder.build();
 
         // Application interrupts must stay below MPSL's priorities.
         interrupt::USBD.set_priority(Priority::P3);
         spawner.spawn(usb_task(device).unwrap());
         info!("USB: CDC-ACM Spinel link built; waiting for host enumeration");
+
+        // Wait until the host has configured the device and opened the port
+        // (CDC DTR) before handing the link to `Rcp`. The RCP writes a Spinel
+        // reset notification as its first act; writing into endpoints the host
+        // has not enabled yet returns `EndpointError` and ends the Spinel loop.
+        class.wait_connection().await;
+        info!("USB CDC: host opened the port (DTR) — link up");
 
         (
             board.radio,
@@ -368,7 +380,7 @@ fn eui64() -> [u8; 8] {
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    #[cfg(feature = "dongle")]
+    #[cfg(all(feature = "dongle", not(feature = "jlink")))]
     relocate_vector_table();
 
     let board: Board = nrf52840_leader::init(&spawner);
