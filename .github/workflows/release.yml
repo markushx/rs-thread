@@ -59,9 +59,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: "1.95"
+          toolchain: "1.100"
 
-      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # Crates whose version is already on crates.io (a release published by
       # hand, like the first one, or a run that stopped half-way) are left
@@ -127,7 +127,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: "1.95"
+          toolchain: "1.100"
           targets: ${{ matrix.target }}
       - name: Cross linker (non-native Linux targets)
         if: matrix.target == 'aarch64-unknown-linux-gnu' || matrix.target == 'x86_64-unknown-linux-musl'
@@ -147,7 +147,7 @@ jobs:
           cp "target/${{ matrix.target }}/release/rsthread-br-posix" "$OUT"
           if command -v sha256sum >/dev/null; then sha256sum "$OUT" > "$OUT.sha256"; else shasum -a 256 "$OUT" > "$OUT.sha256"; fi
           echo "ASSET=$OUT" >> "$GITHUB_ENV"
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign (cosign keyless)
         run: cosign sign-blob --yes "$ASSET" --bundle "$ASSET.sigstore.json"
       - name: Upload to release
@@ -171,7 +171,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: "1.95"
+          toolchain: "1.100"
           targets: thumbv7em-none-eabihf
           components: llvm-tools
       - name: C toolchain + bindgen headers for nrf-802154-sys / nrf-mpsl-sys
@@ -197,7 +197,7 @@ jobs:
           rust-objcopy -O ihex "$ELF" nrf52840-rcp.hex
           cp "$ELF" nrf52840-rcp.elf
           sha256sum nrf52840-rcp.hex nrf52840-rcp.elf > nrf52840-rcp.sha256
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign (cosign keyless)
         run: |
           cosign sign-blob --yes nrf52840-rcp.hex --bundle nrf52840-rcp.hex.sigstore.json
@@ -231,7 +231,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: "1.95"
+          toolchain: "1.100"
           targets: riscv32imac-unknown-none-elf
       - name: espflash dependencies
         run: sudo apt-get update && sudo apt-get install -y libudev-dev pkg-config
@@ -255,7 +255,7 @@ jobs:
           sha256sum \
             esp32c6-rcp.bin esp32c6-rcp-app.bin esp32c6-rcp.elf \
             > esp32c6-rcp.sha256
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign (cosign keyless)
         run: |
           cosign sign-blob --yes esp32c6-rcp.bin --bundle esp32c6-rcp.bin.sigstore.json
@@ -286,7 +286,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: "1.95"
+          toolchain: "1.100"
           targets: thumbv7em-none-eabihf
           components: llvm-tools
       - name: C toolchain + bindgen headers for nrf-802154-sys / nrf-mpsl-sys
@@ -326,7 +326,7 @@ jobs:
           sha256sum \
             nrf52840-dongle-rcp.hex nrf52840-dongle-rcp.elf nrf52840-dongle-rcp.zip \
             > nrf52840-dongle-rcp.sha256
-      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign (cosign keyless)
         run: |
           cosign sign-blob --yes nrf52840-dongle-rcp.hex --bundle nrf52840-dongle-rcp.hex.sigstore.json
