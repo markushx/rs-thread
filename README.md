@@ -143,7 +143,7 @@ Pick the Spinel URL for your board. The host device node varies —
 | Board / RCP | Spinel URL |
 |-------------|------------|
 | nRF52840 DK (VCOM UART)   | `spinel+hdlc+uart:///dev/ttyACM0?uart-baudrate=460800` |
-| nRF52840 Dongle (USB CDC) | `spinel+hdlc+uart:///dev/ttyACM0` (baud irrelevant over USB) |
+| nRF52840 Dongle (USB CDC) | `spinel+hdlc+uart:///dev/ttyACM0` (baud irrelevant over USB; macOS: `/dev/cu.usbmodemrsthread_rcp1`) |
 | ESP32-C6 (UART0 bridge)   | `spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800` |
 
 The same RCP firmware works under either host below.
@@ -165,6 +165,17 @@ sudo rsthread-br-posix --become-leader --channel 15 \
 sudo rsthread-br-posix --dataset <HEX> \
   'spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800'
 ```
+
+On macOS driving the nRF52840 Dongle RCP, the serial port is named after the
+firmware's USB serial (`rsthread-rcp`) and the TUN device is a `utunN`:
+
+```sh
+sudo rsthread-br-posix -v -I utun9 --become-leader --channel 15 \
+  'spinel+hdlc+uart:///dev/cu.usbmodemrsthread_rcp1'
+```
+
+`-v` streams logs; the REST API comes up on `:8081` and the DNS server on
+`[::1]:5300` (see `rsthread-br-posix --help` for all flags).
 
 **Option B — OpenThread `otbr-agent` (ot-br-posix).** Build/install
 [ot-br-posix](https://github.com/openthread/ot-br-posix), then point it at the
@@ -188,7 +199,11 @@ Every tagged release publishes signed artifacts to
 
 - **`rsthread-br-posix`** — the POSIX border-router binary, for Linux
   (x86_64 / arm64, glibc and musl) and macOS (arm64 / x86_64).
-- **nRF52840 RCP firmware** — `nrf52840-rcp.hex` / `nrf52840-rcp.elf`.
+- **nRF52840 DK RCP firmware** — `nrf52840-rcp.hex` / `nrf52840-rcp.elf`.
+- **nRF52840 Dongle RCP firmware** — `nrf52840-dongle-rcp.hex` /
+  `nrf52840-dongle-rcp.elf`, plus a Nordic DFU `nrf52840-dongle-rcp.zip` to
+  flash over the USB Open Bootloader with `nrfutil device program` / nRF
+  Connect Programmer.
 - **ESP32-C6 RCP firmware** — a merged flashable image.
 
 Each artifact ships a cosign keyless-Sigstore `*.sigstore.json` bundle and a
