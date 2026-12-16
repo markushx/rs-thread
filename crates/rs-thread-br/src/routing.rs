@@ -316,11 +316,11 @@ pub(crate) fn icmpv6_checksum_write(src: Ipv6Addr, dst: Ipv6Addr, msg: &mut [u8]
     let mut acc: u32 = 0;
 
     let mut add = |bytes: &[u8]| {
-        let mut iter = bytes.chunks_exact(2);
-        for chunk in iter.by_ref() {
+        let (chunks, remainder) = bytes.as_chunks::<2>();
+        for chunk in chunks {
             acc = acc.wrapping_add(u16::from_be_bytes([chunk[0], chunk[1]]) as u32);
         }
-        if let [b] = iter.remainder() {
+        if let [b] = remainder {
             acc = acc.wrapping_add((*b as u32) << 8);
         }
     };

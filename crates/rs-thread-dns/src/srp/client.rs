@@ -1364,12 +1364,9 @@ impl<const S: usize> SrpClient<S> {
         }
         self.retry_wait_ms = MIN_RETRY_WAIT_MS;
         self.set_state(env, ClientState::Updated);
-        for i in 0..S {
-            if self.services[i]
-                .as_ref()
-                .is_some_and(|s| s.state == Removed)
-            {
-                self.services[i] = None;
+        for (i, slot) in self.services.iter_mut().enumerate() {
+            if slot.as_ref().is_some_and(|s| s.state == Removed) {
+                *slot = None;
                 env.parts()
                     .2
                     .event(SrpEvent::ServiceRemoved(ServiceId(i as u8)));

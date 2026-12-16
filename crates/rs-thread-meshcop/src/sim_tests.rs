@@ -663,7 +663,7 @@ fn run_updater(
     for _ in 0..max {
         net.run(secs(1));
         let now = net.now();
-        let events: std::vec::Vec<_> = net.shared(i).env.events.drain(..).collect();
+        let events: std::vec::Vec<_> = core::mem::take(&mut net.shared(i).env.events);
         for e in events {
             let s = net.shared(i);
             if let Some(o) = u.handle_event(&s.ds, now, e) {

@@ -217,7 +217,7 @@ fn merge_prefix(
 
     let old_br_kept = old.is_some_and(|o| {
         o.sub_tlvs().filter(|s| s.ty == ty::BORDER_ROUTER).any(|s| {
-            s.value.chunks_exact(4).any(|e| {
+            s.value.as_chunks::<4>().0.iter().any(|e| {
                 !edit.hit(entry_rloc(e))
                     || contains_entry(pay_group(pay, ty::BORDER_ROUTER, s.stable), 4, e)
             })

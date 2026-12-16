@@ -55,11 +55,11 @@ impl Checksum {
             self.pending = None;
             data = rest;
         }
-        let mut chunks = data.chunks_exact(2);
-        for c in &mut chunks {
+        let (chunks, remainder) = data.as_chunks::<2>();
+        for c in chunks {
             self.add_word(u16::from_be_bytes([c[0], c[1]]));
         }
-        if let [b] = chunks.remainder() {
+        if let [b] = remainder {
             self.pending = Some(*b);
         }
     }
@@ -130,11 +130,11 @@ mod tests {
     /// (`CalculateChecksum(const void *, uint16_t)`).
     fn reference(data: &[u8]) -> u16 {
         let mut sum: u32 = 0;
-        let mut chunks = data.chunks_exact(2);
-        for c in &mut chunks {
+        let (chunks, remainder) = data.as_chunks::<2>();
+        for c in chunks {
             sum += u32::from(u16::from_be_bytes([c[0], c[1]]));
         }
-        if let [b] = chunks.remainder() {
+        if let [b] = remainder {
             sum += u32::from(*b) << 8;
         }
         while sum >> 16 != 0 {

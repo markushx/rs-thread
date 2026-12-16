@@ -873,43 +873,73 @@ impl<'a> Tlvs<'a> {
 
     uint_getter!(
         /// Timeout TLV (seconds).
-        timeout, ty::TIMEOUT, u32, read_u32
+        timeout,
+        ty::TIMEOUT,
+        u32,
+        read_u32
     );
     uint_getter!(
         /// Link-layer Frame Counter TLV.
-        link_frame_counter, ty::LINK_FRAME_COUNTER, u32, read_u32
+        link_frame_counter,
+        ty::LINK_FRAME_COUNTER,
+        u32,
+        read_u32
     );
     uint_getter!(
         /// MLE Frame Counter TLV.
-        mle_frame_counter, ty::MLE_FRAME_COUNTER, u32, read_u32
+        mle_frame_counter,
+        ty::MLE_FRAME_COUNTER,
+        u32,
+        read_u32
     );
     uint_getter!(
         /// Link Margin TLV (dB).
-        link_margin, ty::LINK_MARGIN, u8, read_u8
+        link_margin,
+        ty::LINK_MARGIN,
+        u8,
+        read_u8
     );
     uint_getter!(
         /// Version TLV.
-        version, ty::VERSION, u16, read_u16
+        version,
+        ty::VERSION,
+        u16,
+        read_u16
     );
     uint_getter!(
         /// Status TLV.
-        status, ty::STATUS, u8, read_u8
+        status,
+        ty::STATUS,
+        u8,
+        read_u8
     );
     uint_getter!(
         /// Scan Mask TLV ([`SCAN_MASK_ROUTER`] / [`SCAN_MASK_END_DEVICE`]).
-        scan_mask, ty::SCAN_MASK, u8, read_u8
+        scan_mask,
+        ty::SCAN_MASK,
+        u8,
+        read_u8
     );
     uint_getter!(
         /// Supervision Interval TLV (seconds).
-        supervision_interval, ty::SUPERVISION_INTERVAL, u16, read_u16
+        supervision_interval,
+        ty::SUPERVISION_INTERVAL,
+        u16,
+        read_u16
     );
     uint_getter!(
         /// CSL Synchronized Timeout TLV (seconds).
-        csl_timeout, ty::CSL_TIMEOUT, u32, read_u32
+        csl_timeout,
+        ty::CSL_TIMEOUT,
+        u32,
+        read_u32
     );
     uint_getter!(
         /// XTAL Accuracy TLV (ppm; OT time-sync extension).
-        xtal_accuracy, ty::XTAL_ACCURACY, u16, read_u16
+        xtal_accuracy,
+        ty::XTAL_ACCURACY,
+        u16,
+        read_u16
     );
 
     /// Source Address TLV (RLOC16 of the sender).

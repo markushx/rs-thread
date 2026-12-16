@@ -65,7 +65,7 @@ fn ack_if_confirmable(req: &Request<'_>, rsp: &mut dyn Responder) {
 }
 
 fn lowest_bit(mask: u32) -> u32 {
-    mask & mask.wrapping_neg()
+    mask.isolate_lowest_one()
 }
 
 // ---------------------------------------------------------------- energy scan

@@ -146,7 +146,7 @@ pub fn parse_mlr_response(payload: &[u8]) -> Result<MlrResponse> {
             if a.len() % 16 != 0 || a.len() / 16 > MAX_MLR_ADDRESSES {
                 return Err(Error::Parse);
             }
-            for c in a.chunks_exact(16) {
+            for c in a.as_chunks::<16>().0 {
                 let mut o = [0u8; 16];
                 o.copy_from_slice(c);
                 let _ = failed.push(Ipv6Addr::from(o));
@@ -182,7 +182,7 @@ pub fn parse_mlr_request(payload: &[u8]) -> Result<Vec<Ipv6Addr, MAX_MLR_ADDRESS
         return Err(Error::Parse);
     }
     let mut v = Vec::new();
-    for c in a.chunks_exact(16) {
+    for c in a.as_chunks::<16>().0 {
         let mut o = [0u8; 16];
         o.copy_from_slice(c);
         let _ = v.push(Ipv6Addr::from(o));
