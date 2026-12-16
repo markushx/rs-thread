@@ -8,6 +8,12 @@ All crates of the workspace share one version.
 The entries are generated with [git-cliff](https://git-cliff.org) from the
 commit messages (`cliff.toml`).
 
+## 0.1.4 - 2026-12-16
+
+### Fixed
+
+- **ci**: Add -ffreestanding for the nRF RCP firmware bindgen build
+
 ## 0.1.3 - 2026-12-15
 
 ### Added
