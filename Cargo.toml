@@ -13,7 +13,7 @@ default-members = ["crates/*"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 rust-version = "1.95"
 license = "Apache-2.0"
@@ -25,27 +25,27 @@ keywords = ["thread", "openthread", "802154", "matter", "embedded"]
 categories = ["embedded", "network-programming", "no-std"]
 
 [workspace.dependencies]
-rs-thread-core = { path = "crates/rs-thread-core", version = "0.1.3" }
-rs-thread-platform = { path = "crates/rs-thread-platform", version = "0.1.3" }
-rs-thread-mac = { path = "crates/rs-thread-mac", version = "0.1.3" }
-rs-thread-lowpan = { path = "crates/rs-thread-lowpan", version = "0.1.3" }
-rs-thread-net = { path = "crates/rs-thread-net", version = "0.1.3" }
-rs-thread-coap = { path = "crates/rs-thread-coap", version = "0.1.3" }
-rs-thread-dtls = { path = "crates/rs-thread-dtls", version = "0.1.3" }
-rs-thread-mle = { path = "crates/rs-thread-mle", version = "0.1.3", default-features = false }
-rs-thread-dns = { path = "crates/rs-thread-dns", version = "0.1.3", default-features = false }
-rs-thread-mesh = { path = "crates/rs-thread-mesh", version = "0.1.3", default-features = false }
-rs-thread-meshcop = { path = "crates/rs-thread-meshcop", version = "0.1.3", default-features = false }
-rs-thread-embassy = { path = "crates/rs-thread-embassy", version = "0.1.3" }
-rs-thread-matter = { path = "crates/rs-thread-matter", version = "0.1.3" }
-rs-thread-cli = { path = "crates/rs-thread-cli", version = "0.1.3" }
-rs-thread-ncp = { path = "crates/rs-thread-ncp", version = "0.1.3" }
-rs-thread-spinel = { path = "crates/rs-thread-spinel", version = "0.1.3" }
-rs-thread-instance = { path = "crates/rs-thread-instance", version = "0.1.3", default-features = false }
-rs-thread-sim = { path = "crates/rs-thread-sim", version = "0.1.3", default-features = false }
-rs-thread-flash = { path = "crates/rs-thread-flash", version = "0.1.3" }
-rs-thread-esp = { path = "crates/rs-thread-esp", version = "0.1.3" }
-rs-thread-br = { path = "crates/rs-thread-br", version = "0.1.3" }
+rs-thread-core = { path = "crates/rs-thread-core", version = "0.1.4" }
+rs-thread-platform = { path = "crates/rs-thread-platform", version = "0.1.4" }
+rs-thread-mac = { path = "crates/rs-thread-mac", version = "0.1.4" }
+rs-thread-lowpan = { path = "crates/rs-thread-lowpan", version = "0.1.4" }
+rs-thread-net = { path = "crates/rs-thread-net", version = "0.1.4" }
+rs-thread-coap = { path = "crates/rs-thread-coap", version = "0.1.4" }
+rs-thread-dtls = { path = "crates/rs-thread-dtls", version = "0.1.4" }
+rs-thread-mle = { path = "crates/rs-thread-mle", version = "0.1.4", default-features = false }
+rs-thread-dns = { path = "crates/rs-thread-dns", version = "0.1.4", default-features = false }
+rs-thread-mesh = { path = "crates/rs-thread-mesh", version = "0.1.4", default-features = false }
+rs-thread-meshcop = { path = "crates/rs-thread-meshcop", version = "0.1.4", default-features = false }
+rs-thread-embassy = { path = "crates/rs-thread-embassy", version = "0.1.4" }
+rs-thread-matter = { path = "crates/rs-thread-matter", version = "0.1.4" }
+rs-thread-cli = { path = "crates/rs-thread-cli", version = "0.1.4" }
+rs-thread-ncp = { path = "crates/rs-thread-ncp", version = "0.1.4" }
+rs-thread-spinel = { path = "crates/rs-thread-spinel", version = "0.1.4" }
+rs-thread-instance = { path = "crates/rs-thread-instance", version = "0.1.4", default-features = false }
+rs-thread-sim = { path = "crates/rs-thread-sim", version = "0.1.4", default-features = false }
+rs-thread-flash = { path = "crates/rs-thread-flash", version = "0.1.4" }
+rs-thread-esp = { path = "crates/rs-thread-esp", version = "0.1.4" }
+rs-thread-br = { path = "crates/rs-thread-br", version = "0.1.4" }
 
 defmt = "1"
 heapless = "0.9"
