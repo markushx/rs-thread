@@ -217,7 +217,7 @@ fn print_tlv<W: Write>(o: &mut W, ty: u8, v: &[u8]) {
         }
         t::IP6_ADDR_LIST if v.len().is_multiple_of(16) => {
             ln!(o, "IP6 Address List:");
-            for a in v.chunks_exact(16) {
+            for a in v.as_chunks::<16>().0 {
                 let mut b = [0u8; 16];
                 b.copy_from_slice(a);
                 pad(o, INDENT);
@@ -248,7 +248,7 @@ fn print_tlv<W: Write>(o: &mut W, ty: u8, v: &[u8]) {
         }
         t::CHILD_TABLE if v.len().is_multiple_of(3) => {
             ln!(o, "Child Table:");
-            for e in v.chunks_exact(3) {
+            for e in v.as_chunks::<3>().0 {
                 let w = u16::from_be_bytes([e[0], e[1]]);
                 pad(o, INDENT);
                 ln!(o, "- ChildId: 0x{:04x}", w & 0x1ff);

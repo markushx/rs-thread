@@ -88,8 +88,7 @@ fn publishers_keep_the_desired_number_of_entries() {
         stable: true,
     };
     let now = m.sim.now;
-    for i in 0..5 {
-        let t = &mut m.tmf[i];
+    for t in m.tmf.iter_mut().take(5) {
         t.publisher
             .publish_on_mesh_prefix(cfg, &mut t.local, now, &mut |_| {})
             .unwrap();

@@ -109,37 +109,53 @@ macro_rules! byte_array_type {
 
 byte_array_type!(
     /// IEEE 802.15.4 extended (EUI-64 style) address, in big-endian (canonical) byte order.
-    ExtAddress, 8, public
+    ExtAddress,
+    8,
+    public
 );
 byte_array_type!(
     /// Extended PAN ID.
-    ExtPanId, 8, public
+    ExtPanId,
+    8,
+    public
 );
 byte_array_type!(
     /// IPv6 interface identifier (lower 64 bits of an address).
-    Iid, 8, public
+    Iid,
+    8,
+    public
 );
 byte_array_type!(
     /// Thread Network Key (128-bit master key).
-    NetworkKey, 16, secret
+    NetworkKey,
+    16,
+    secret
 );
 byte_array_type!(
     /// Pre-Shared Key for the Commissioner (PSKc).
-    Pskc, 16, secret
+    Pskc,
+    16,
+    secret
 );
 byte_array_type!(
     /// IEEE 802.15.4 MAC frame-security key (AES-128), derived from the
     /// [`NetworkKey`] (see [`crate::crypto::kdf::thread_keys`]).
-    MacKey, 16, secret
+    MacKey,
+    16,
+    secret
 );
 byte_array_type!(
     /// MLE message-security key (AES-128), derived from the [`NetworkKey`]
     /// (see [`crate::crypto::kdf::thread_keys`]).
-    MleKey, 16, secret
+    MleKey,
+    16,
+    secret
 );
 byte_array_type!(
     /// Key Encryption Key used for the Joiner Entrust message (Thread §7.4.7.8).
-    Kek, 16, secret
+    Kek,
+    16,
+    secret
 );
 
 impl ExtAddress {

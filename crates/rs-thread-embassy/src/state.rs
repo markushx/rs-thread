@@ -7,6 +7,8 @@ use core::mem::MaybeUninit;
 use core::ptr::addr_of_mut;
 use core::task::Poll;
 
+// embassy-sync 0.9: `RawMutex` is now a `ScopedRawMutex + ConstInit` marker;
+// the scoped closure lock is `with_lock` (reachable via the supertrait bound).
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embassy_sync::signal::Signal;
 use embassy_sync::waitqueue::{MultiWakerRegistration, WakerRegistration};
@@ -243,7 +245,7 @@ impl<M: RawMutex, K: Clock, S, C: InstanceCrypto, R> Resources<M, K, S, C, R> {
     }
 
     pub(crate) fn lock<T>(&self, f: impl FnOnce(&mut State<S, C, R>) -> T) -> T {
-        self.state.raw.lock(|| {
+        self.state.raw.with_lock(|| {
             assert!(!self.state.busy.replace(true), "already borrowed");
             struct Release<'a>(&'a Cell<bool>);
             impl Drop for Release<'_> {

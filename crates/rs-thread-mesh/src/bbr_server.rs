@@ -591,7 +591,7 @@ impl BbrServer {
                 timeout = to.min(MAX_MLR_TIMEOUT);
             }
             let expire = now + Duration::from_secs(u64::from(timeout));
-            for c in raw.chunks_exact(16) {
+            for c in raw.as_chunks::<16>().0 {
                 let mut o = [0u8; 16];
                 o.copy_from_slice(c);
                 let a = Ipv6Addr::from(o);
