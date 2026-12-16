@@ -182,9 +182,12 @@ jobs:
           # headers cross-compiled for thumbv7em. bindgen's libclang must find
           # clang's own freestanding headers (stdint.h / stddef.h); without them
           # CMSIS fails to parse with "unknown type name 'uint32_t'". Add the
-          # clang resource-dir include to bindgen's clang args — it applies to
-          # both sys crates. (The local macOS build gets these from the SDK.)
-          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$(clang -print-resource-dir)/include" >> "$GITHUB_ENV"
+          # clang resource-dir include AND -ffreestanding to bindgen's clang
+          # args: without -ffreestanding clang's bundled <stdint.h> #include_next's
+          # a hosted libc <stdint.h> the bare-metal target lacks, leaving the
+          # fixed-width types undefined (surfaced by nrf-mpsl-sys 0.3). Applies
+          # to both sys crates. (The local macOS build gets these from the SDK.)
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-ffreestanding -I$(clang -print-resource-dir)/include" >> "$GITHUB_ENV"
       - run: cargo install cargo-binutils --locked
       - name: Build + objcopy
         run: |
@@ -292,7 +295,10 @@ jobs:
           sudo apt-get install -y clang cmake libclang-dev
           # bindgen's libclang needs the freestanding stdint.h (uint32_t etc.)
           # from the compiler's own resource dir, or cmsis_gcc.h fails to parse.
-          echo "BINDGEN_EXTRA_CLANG_ARGS=-I$(clang -print-resource-dir)/include" >> "$GITHUB_ENV"
+          # -ffreestanding makes clang's bundled <stdint.h> define the types
+          # itself instead of #include_next'ing a hosted libc header the
+          # bare-metal target lacks (surfaced by nrf-mpsl-sys 0.3).
+          echo "BINDGEN_EXTRA_CLANG_ARGS=-ffreestanding -I$(clang -print-resource-dir)/include" >> "$GITHUB_ENV"
       - run: cargo install cargo-binutils --locked
       - name: Build + objcopy
         run: |
