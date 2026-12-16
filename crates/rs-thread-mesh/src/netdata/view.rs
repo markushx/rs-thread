@@ -124,8 +124,10 @@ impl<'a> NetworkDataView<'a> {
                 .filter(|s| s.ty == ty::BORDER_ROUTER)
                 .flat_map(move |s| {
                     s.value
-                        .chunks_exact(BorderRouterEntry::SIZE)
-                        .filter_map(BorderRouterEntry::parse)
+                        .as_chunks::<{ BorderRouterEntry::SIZE }>()
+                        .0
+                        .iter()
+                        .filter_map(|c| BorderRouterEntry::parse(c))
                         .map(move |e| OnMeshEntry {
                             prefix: p.prefix,
                             domain_id: p.domain_id,
@@ -144,8 +146,10 @@ impl<'a> NetworkDataView<'a> {
                 .filter(|s| s.ty == ty::HAS_ROUTE)
                 .flat_map(move |s| {
                     s.value
-                        .chunks_exact(HasRouteEntry::SIZE)
-                        .filter_map(HasRouteEntry::parse)
+                        .as_chunks::<{ HasRouteEntry::SIZE }>()
+                        .0
+                        .iter()
+                        .filter_map(|c| HasRouteEntry::parse(c))
                         .map(move |e| RouteEntry {
                             prefix: p.prefix,
                             rloc16: e.rloc16,
@@ -310,7 +314,7 @@ fn copy_stable_prefix_sub(w: &mut Writer<'_>, s: &RawTlv<'_>, ctx: Option<u8>) -
         ty::BORDER_ROUTER => {
             let mut buf = [0u8; 255];
             let mut n = 0;
-            for e in s.value.chunks_exact(BorderRouterEntry::SIZE) {
+            for e in s.value.as_chunks::<{ BorderRouterEntry::SIZE }>().0 {
                 let mut e = BorderRouterEntry::parse(e).ok_or(Error::Parse)?;
                 e.rloc16 = match ctx {
                     Some(id) if e.flags.has(BrFlags::DHCP) || e.flags.has(BrFlags::CONFIGURE) => {
@@ -327,7 +331,7 @@ fn copy_stable_prefix_sub(w: &mut Writer<'_>, s: &RawTlv<'_>, ctx: Option<u8>) -
         ty::HAS_ROUTE => {
             let mut buf = [0u8; 255];
             let mut n = 0;
-            for e in s.value.chunks_exact(HasRouteEntry::SIZE) {
+            for e in s.value.as_chunks::<{ HasRouteEntry::SIZE }>().0 {
                 // Only the RLOC16 changes; the flags byte is kept as received
                 // (reserved bits included), like OpenThread.
                 let mut ew = Writer::new(&mut buf[n..]);

@@ -105,8 +105,10 @@ fn external_route_lookup<M: MeshInfo + ?Sized>(
         for s in p.sub_tlvs().filter(|s| s.ty == ty::HAS_ROUTE) {
             for e in s
                 .value
-                .chunks_exact(3)
-                .filter_map(super::tlv::HasRouteEntry::parse)
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter_map(|c| super::tlv::HasRouteEntry::parse(c))
             {
                 let better = match best {
                     None => true,
@@ -135,8 +137,10 @@ fn lookup_route_in<M: MeshInfo + ?Sized>(
     for s in prefix.sub_tlvs().filter(|s| s.ty == ty::BORDER_ROUTER) {
         for e in s
             .value
-            .chunks_exact(4)
-            .filter_map(super::tlv::BorderRouterEntry::parse)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter_map(|c| super::tlv::BorderRouterEntry::parse(c))
         {
             if !accept(&e.flags) {
                 continue;
