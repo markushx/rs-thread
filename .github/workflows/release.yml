@@ -3,6 +3,14 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # TEMPORARY (remove once the -ffreestanding RCP bindgen fix is confirmed
+  # green on CI): also run on PRs that touch this workflow, so the nRF RCP
+  # firmware jobs can be verified without cutting a release tag. crates.io
+  # publishing, the GitHub-release upload and cosign signing are all gated
+  # off for pull_request events below.
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
       publish_crates:
@@ -20,6 +28,8 @@ permissions:
 jobs:
   publish:
     name: Publish to crates.io
+    # TEMPORARY: never publish from a pull_request (see the on: pull_request note).
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write   # GitHub release with the CHANGELOG.md notes
@@ -109,6 +119,8 @@ jobs:
   # `nix` crate — see PLAN.md).
   br-binaries:
     name: BR binary (${{ matrix.target }})
+    # TEMPORARY: not part of the RCP bindgen verification; skip on pull_request.
+    if: ${{ github.event_name != 'pull_request' }}
     needs: publish
     runs-on: ${{ matrix.os }}
     permissions:
@@ -163,6 +175,8 @@ jobs:
   firmware-rcp:
     name: nRF52840 RCP firmware
     needs: publish
+    # TEMPORARY: also run on pull_request, where `publish` is skipped.
+    if: ${{ !cancelled() && needs.publish.result != 'failure' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -198,11 +212,14 @@ jobs:
           cp "$ELF" nrf52840-rcp.elf
           sha256sum nrf52840-rcp.hex nrf52840-rcp.elf > nrf52840-rcp.sha256
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: ${{ github.event_name != 'pull_request' }}
       - name: Sign (cosign keyless)
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           cosign sign-blob --yes nrf52840-rcp.hex --bundle nrf52840-rcp.hex.sigstore.json
           cosign sign-blob --yes nrf52840-rcp.elf --bundle nrf52840-rcp.elf.sigstore.json
       - name: Upload to release
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -222,6 +239,8 @@ jobs:
   # or llvm-ar shim (that is an nRF/macOS-only workaround).
   firmware-rcp-esp:
     name: ESP32-C6 RCP firmware
+    # TEMPORARY: ESP RCP already builds; skip on pull_request (nRF-only check).
+    if: ${{ github.event_name != 'pull_request' }}
     needs: publish
     runs-on: ubuntu-latest
     permissions:
@@ -278,6 +297,8 @@ jobs:
   firmware-rcp-dongle:
     name: nRF52840 Dongle RCP firmware
     needs: publish
+    # TEMPORARY: also run on pull_request, where `publish` is skipped.
+    if: ${{ !cancelled() && needs.publish.result != 'failure' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -308,6 +329,7 @@ jobs:
           rust-objcopy -O ihex "$ELF" nrf52840-dongle-rcp.hex
           cp "$ELF" nrf52840-dongle-rcp.elf
       - name: nrfutil (DFU package generator)
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           curl -L -o nrfutil \
             https://files.nordicsemi.com/artifactory/swtools/external/nrfutil/executables/x86_64-unknown-linux-gnu/nrfutil
@@ -315,6 +337,7 @@ jobs:
           # Provides the legacy `pkg generate` subcommand (nrfutil < 7.0.0).
           ./nrfutil install nrf5sdk-tools
       - name: Dongle DFU package
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           # No SoftDevice (802.15.4-only RCP) -> --sd-req 0x00; nRF52 -> hw 52.
           ./nrfutil nrf5sdk-tools pkg generate \
@@ -322,17 +345,21 @@ jobs:
             --application nrf52840-dongle-rcp.hex --application-version 1 \
             nrf52840-dongle-rcp.zip
       - name: Checksums
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           sha256sum \
             nrf52840-dongle-rcp.hex nrf52840-dongle-rcp.elf nrf52840-dongle-rcp.zip \
             > nrf52840-dongle-rcp.sha256
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: ${{ github.event_name != 'pull_request' }}
       - name: Sign (cosign keyless)
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           cosign sign-blob --yes nrf52840-dongle-rcp.hex --bundle nrf52840-dongle-rcp.hex.sigstore.json
           cosign sign-blob --yes nrf52840-dongle-rcp.elf --bundle nrf52840-dongle-rcp.elf.sigstore.json
           cosign sign-blob --yes nrf52840-dongle-rcp.zip --bundle nrf52840-dongle-rcp.zip.sigstore.json
       - name: Upload to release
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
