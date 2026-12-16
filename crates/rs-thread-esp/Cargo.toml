@@ -87,7 +87,7 @@ esp-radio = { version = "1.0.0-beta.1", default-features = false, features = ["u
 esp-hal = { version = "~1.2", default-features = false, features = ["unstable"], optional = true }
 # Flash storage for the settings log (synchronous NorFlash, wrapped async).
 # `bytewise-read`: rs-thread-flash reads at any offset (READ_SIZE 1).
-esp-storage = { version = "0.10", features = ["embedded-storage", "bytewise-read"], optional = true }
+esp-storage = { version = "0.11", features = ["embedded-storage", "bytewise-read"], optional = true }
 # Async NorFlash trait for the flash module.
 embedded-storage-async = "0.4"
 embedded-storage = "0.3"
