@@ -61,7 +61,7 @@ jobs:
         with:
           toolchain: "1.95"
 
-      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # Crates whose version is already on crates.io (a release published by
       # hand, like the first one, or a run that stopped half-way) are left
