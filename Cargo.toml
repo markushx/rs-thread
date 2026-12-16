@@ -64,7 +64,7 @@ bitflags = { version = "2", default-features = false }
 # poll_once in async tests.
 embassy-futures = { version = "0.1.2", default-features = false }
 # Async facade (rs-thread-embassy): blocking mutex, signal, waker registrations.
-embassy-sync = { version = "0.8", default-features = false }
+embassy-sync = { version = "0.9", default-features = false }
 # EC-JPAKE (rs-thread-core feature `ecjpake`, ADR 0001): P-256 arithmetic.
 # Same release line as rs-matter's `rustcrypto` backend (single copy).
 p256 = { version = "0.14", default-features = false, features = ["arithmetic"] }
