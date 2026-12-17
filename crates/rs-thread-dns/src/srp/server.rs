@@ -542,6 +542,9 @@ pub struct SrpServer<const H: usize, const S: usize, const U: usize> {
     domain: WireName,
     next_id: u16,
     counters: ResponseCounters,
+    /// EUI-64 of the device, for the DNS-SD SOA/NS server name
+    /// `otDNS<ext-addr>.<domain>` (OT `Server::mSoaServerName`).
+    server_eui64: [u8; 8],
 }
 
 impl<const H: usize, const S: usize, const U: usize> Default for SrpServer<H, S, U> {
@@ -561,12 +564,19 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
             domain: WireName::from_dotted(DEFAULT_DOMAIN).unwrap_or_else(WireName::new_root),
             next_id: 0,
             counters: ResponseCounters::default(),
+            server_eui64: [0u8; 8],
         }
     }
 
     /// The SRP update response counters (OT `otSrpServerGetResponseCounters`).
     pub const fn response_counters(&self) -> ResponseCounters {
         self.counters
+    }
+
+    /// Set the device EUI-64 used to build the DNS-SD SOA/NS server name
+    /// `otDNS<ext-addr>.<domain>` (OT `Server::ConstructSoaServerName`).
+    pub fn set_server_eui64(&mut self, eui64: [u8; 8]) {
+        self.server_eui64 = eui64;
     }
 
     /// The TTL limits.

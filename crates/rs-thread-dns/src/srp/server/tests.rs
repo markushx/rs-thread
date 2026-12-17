@@ -482,3 +482,84 @@ fn dnssd_answers_browse_resolve_and_nxdomain() {
     run(&s, &mut dns, &mut ctx);
     assert_eq!(ctx.failed.pop(), Some(crate::client::DnsError::NotFound));
 }
+
+#[test]
+fn dnssd_answers_soa_and_ns() {
+    use crate::wire::{Header, Parser, Writer, class, opcode, rtype};
+
+    // A one-question DNS query (opcode QUERY, no records).
+    fn query(qname: &str, qtype: u16) -> Vec<u8> {
+        let mut buf = [0u8; 256];
+        let mut w = Writer::new(&mut buf).unwrap();
+        let qn = WireName::from_dotted(qname).unwrap();
+        w.write_wire_name(qn.as_bytes(), true).unwrap();
+        w.put_u16(qtype).unwrap();
+        w.put_u16(class::IN).unwrap();
+        w.set_header(&Header {
+            id: 0x2a2a,
+            response: false,
+            opcode: opcode::QUERY,
+            qd: 1,
+            ..Header::default()
+        });
+        let n = w.len();
+        buf[..n].to_vec()
+    }
+
+    let mut s = Srv::new();
+    s.set_server_eui64([0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0]);
+    // One registration; SOA/NS answering is independent of it.
+    let mut c = Client::new(1, "host-a", &[("inst", "_ipps._tcp")]);
+    send(&mut s, t(1), &c.message());
+
+    let ask = |s: &Srv, qname: &str, qtype: u16| -> Vec<u8> {
+        let mut o = [0u8; 512];
+        let n = s.handle_query(t(10), &query(qname, qtype), &mut o).unwrap();
+        o[..n].to_vec()
+    };
+
+    // Apex SOA: one answer, type SOA, TTL 7200, timers per RFC 8766 §6.1.
+    let r = ask(&s, "default.service.arpa", rtype::SOA);
+    let (mut p, h) = Parser::new(&r).unwrap();
+    assert_eq!(h.rcode, rcode::SUCCESS);
+    assert_eq!((h.an, h.ns), (1, 0));
+    p.question().unwrap();
+    let rec = p.record().unwrap();
+    assert_eq!(rec.rtype, rtype::SOA);
+    assert_eq!(rec.ttl, 7200);
+    let tail = &rec.rdata[rec.rdata.len() - 20..];
+    let u32_at = |o: usize| u32::from_be_bytes(tail[o..o + 4].try_into().unwrap());
+    assert_eq!(
+        (u32_at(0), u32_at(4), u32_at(8), u32_at(12), u32_at(16)),
+        (0, 7200, 3600, 86400, 10)
+    );
+
+    // Apex NS: one answer, type NS, target otDNS<ext>.default.service.arpa.
+    let r = ask(&s, "default.service.arpa", rtype::NS);
+    let (mut p, h) = Parser::new(&r).unwrap();
+    assert_eq!((h.an, h.ns), (1, 0));
+    p.question().unwrap();
+    let rec = p.record().unwrap();
+    assert_eq!(rec.rtype, rtype::NS);
+    let want = WireName::from_dotted("otDNS123456789ABCDEF0.default.service.arpa").unwrap();
+    assert!(want.as_name().eq_name(&rec.ptr().unwrap()));
+
+    // Apex ANY: SOA and NS in the answer section.
+    let r = ask(&s, "default.service.arpa", rtype::ANY);
+    let (_, h) = Parser::new(&r).unwrap();
+    assert_eq!((h.an, h.ns), (2, 0));
+
+    // A sub-name SOA question: NODATA with the zone SOA in the authority
+    // section (RFC 2308).
+    let r = ask(&s, "host-a.default.service.arpa", rtype::SOA);
+    let (mut p, h) = Parser::new(&r).unwrap();
+    assert_eq!(h.rcode, rcode::SUCCESS);
+    assert_eq!((h.an, h.ns), (0, 1));
+    p.question().unwrap();
+    assert_eq!(p.record().unwrap().rtype, rtype::SOA);
+
+    // A sub-name AAAA question still resolves from the registrations (no SOA).
+    let r = ask(&s, "host-a.default.service.arpa", rtype::AAAA);
+    let (_, h) = Parser::new(&r).unwrap();
+    assert_eq!((h.an, h.ns), (1, 0));
+}
