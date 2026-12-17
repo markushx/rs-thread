@@ -104,7 +104,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` not planned
 - [x] Address resolution data structures (`resolver`): EID-to-RLOC cache with OT's cached/snooped/query/query-retry states, timeouts, exponential retry delay and ramp-down, eviction order, snooping, notification and duplicate-address decisions, address-query/-error decision helpers
   - [x] TMF messages `/a/aq`, `/a/an`, `/a/ae` (CoAP encoding, TLVs, sending, ACKs) wired to `resolver::ResolverEvent`, router-side child lookup on the MLE child table, duplicate address handling (Phase 7a: `rs_thread_mesh::address`)
     - [x] DUA duplicate notification in `/a/ae` (`address::AddressErrorOutcome::DuplicateDomainUnicast`, Phase 9)
-    - [ ] Backbone Query extension of `/a/aq` / `/b/bq` (belongs to the Backbone Router server role, Phase 9)
+    - [ ] Backbone Query extension of `/a/aq` / `/b/bq` (belongs to the Backbone Router server role, Phase 9) — **paused/dropped 2026-12-17: no OpenThread counterpart; DUA removed upstream, see [ADR 0004](docs/decisions/0004-bbr-backbone-link.md) Update**
   - [x] Mesh forwarder glue: hold datagrams while an EID resolves, `HandleResolved`, ICMPv6 destination-unreachable on no route/resolution failure, snooping from forwarded frames (Phase 7a: `rs_thread_mesh::forwarder`)
   - [x] Network Data providers for `Ip6Env` (`route_lookup`, `is_on_mesh`) and for SLAAC (`OnMeshPrefix` list) (Phase 7b, `rs_thread_mesh::netdata::lookup::NetDataIp6Env`, `consumers::slaac_prefixes`)
   - [x] Persisted SLAAC IID secret key in settings (`Instance::thread_start` loads / stores `SettingsKey::SlaacIidSecretKey`)
