@@ -74,6 +74,11 @@ pub(crate) struct SrpServerCtx {
     /// socket is on that port itself.
     pub(crate) dns_sock: Option<SocketHandle>,
     registered_any: bool,
+    /// Auto-enable mode: the server follows the border-routing infra state
+    /// (OT `otSrpServerSetAutoEnableMode`).
+    auto_enable: bool,
+    /// Last border-routing infra state reported while in auto-enable mode.
+    infra_running: bool,
 }
 
 impl SrpServerCtx {
@@ -87,6 +92,8 @@ impl SrpServerCtx {
             sock: None,
             dns_sock: None,
             registered_any: false,
+            auto_enable: false,
+            infra_running: false,
         }
     }
 
@@ -182,8 +189,10 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         }
     }
 
-    /// Enable or disable the server (OT `otSrpServerSetEnabled`).
+    /// Enable or disable the server (OT `otSrpServerSetEnabled`). A direct
+    /// call turns off auto-enable mode, matching OpenThread.
     pub fn srp_server_set_enabled(&mut self, enabled: bool, now: Instant) {
+        self.dnssrp.srpd.auto_enable = false;
         if enabled {
             self.srp_server_enable(now);
         } else {
@@ -191,6 +200,56 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         }
         self.core.now = now;
         self.poll(now);
+    }
+
+    /// Whether auto-enable mode is on (OT `otSrpServerIsAutoEnableMode`).
+    pub fn srp_server_is_auto_enable_mode(&self) -> bool {
+        self.dnssrp.srpd.auto_enable
+    }
+
+    /// Enable or disable auto-enable mode (OT `otSrpServerSetAutoEnableMode`).
+    ///
+    /// In auto-enable mode the server follows the border-routing infra state
+    /// most recently reported through [`Self::srp_server_update_infra_state`]:
+    /// it is enabled while the infra link is running and disabled otherwise.
+    /// Turning the mode on applies the current infra state at once.
+    pub fn srp_server_set_auto_enable_mode(&mut self, enabled: bool, now: Instant) {
+        if self.dnssrp.srpd.auto_enable == enabled {
+            return;
+        }
+        self.dnssrp.srpd.auto_enable = enabled;
+        if enabled {
+            self.srp_server_apply_auto_enable(now);
+        }
+        self.core.now = now;
+        self.poll(now);
+    }
+
+    /// Report the border-routing infra state to the SRP server (OT's
+    /// `RoutingManager` → `Server::HandleInfraIfStateChanged`). In auto-enable
+    /// mode the server is enabled when `running` and disabled otherwise; the
+    /// state is remembered for a later [`Self::srp_server_set_auto_enable_mode`]
+    /// call. Has no immediate effect outside auto-enable mode.
+    pub fn srp_server_update_infra_state(&mut self, running: bool, now: Instant) {
+        self.dnssrp.srpd.infra_running = running;
+        if self.dnssrp.srpd.auto_enable {
+            self.srp_server_apply_auto_enable(now);
+            self.core.now = now;
+            self.poll(now);
+        }
+    }
+
+    /// Bring the enabled state in line with the stored infra state (only while
+    /// auto-enable mode is on). Uses the private enable/disable paths so the
+    /// mode flag is left untouched.
+    fn srp_server_apply_auto_enable(&mut self, now: Instant) {
+        let want_running = self.dnssrp.srpd.infra_running;
+        let is_enabled = self.dnssrp.srpd.state != SrpServerState::Disabled;
+        if want_running && !is_enabled {
+            self.srp_server_enable(now);
+        } else if !want_running && is_enabled {
+            self.srp_server_disable(now);
+        }
     }
 
     fn srp_server_enable(&mut self, now: Instant) {
