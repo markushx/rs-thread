@@ -881,6 +881,14 @@ async fn main() -> Result<()> {
                         let Ok(prefix) = NetPrefix::from_addr(&p.prefix, p.prefix_len) else {
                             return;
                         };
+                        if p.lifetime == 0 {
+                            // Zero-lifetime RIO withdraws the route (RFC 4191
+                            // §3.1); drop it from Network Data (ADR 0004 step 5).
+                            if let Err(e) = inst.remove_external_route(&prefix) {
+                                log::debug!("withdraw route {}/{}: {e:?}", p.prefix, p.prefix_len);
+                            }
+                            return;
+                        }
                         let cfg = ExternalRouteConfig {
                             prefix,
                             preference: 0,
