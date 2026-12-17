@@ -563,3 +563,90 @@ fn dnssd_answers_soa_and_ns() {
     let (_, h) = Parser::new(&r).unwrap();
     assert_eq!((h.an, h.ns), (1, 0));
 }
+
+#[test]
+fn staged_update_commits_or_rejects() {
+    let mut out = [0u8; 512];
+
+    // A valid update, staged then accepted, commits like an immediate one.
+    let mut s = Srv::new();
+    let mut c = Client::new(1, "host-a", &[("inst", "_ipps._tcp")]);
+    let m = c.message();
+    let StageOutcome::Staged(id) = s.stage_update(t(1), &m, &SoftCrypto, &mut out) else {
+        panic!("expected a staged update");
+    };
+    assert_eq!(s.staged_update_id(), Some(id));
+    assert_eq!(s.hosts().count(), 0); // not committed while staged
+    let r = s
+        .complete_update(id, ServiceUpdateResult::Accepted, t(1), &mut out)
+        .unwrap();
+    assert_eq!(r.rcode, rcode::SUCCESS);
+    assert!(r.committed);
+    assert_eq!(s.hosts().count(), 1);
+    assert_eq!(s.staged_update_id(), None);
+    c.deliver(&out[..r.len]);
+    assert_eq!(c.c.state(), ClientState::Updated);
+
+    // A rejected verdict does not commit and answers REFUSED.
+    let mut s = Srv::new();
+    let mut c = Client::new(2, "host-b", &[("inst", "_ipps._tcp")]);
+    let m = c.message();
+    let StageOutcome::Staged(id) = s.stage_update(t(1), &m, &SoftCrypto, &mut out) else {
+        panic!("expected a staged update");
+    };
+    let r = s
+        .complete_update(id, ServiceUpdateResult::Rejected, t(1), &mut out)
+        .unwrap();
+    assert_eq!(r.rcode, rcode::REFUSED);
+    assert!(!r.committed);
+    assert_eq!(s.hosts().count(), 0);
+
+    // A duplicate verdict answers NAME_EXISTS, no commit.
+    let mut s = Srv::new();
+    let mut c = Client::new(3, "host-c", &[("inst", "_ipps._tcp")]);
+    let m = c.message();
+    let StageOutcome::Staged(id) = s.stage_update(t(1), &m, &SoftCrypto, &mut out) else {
+        panic!("expected a staged update");
+    };
+    let r = s
+        .complete_update(id, ServiceUpdateResult::Duplicate, t(1), &mut out)
+        .unwrap();
+    assert_eq!(r.rcode, rcode::NAME_EXISTS);
+    assert_eq!(s.hosts().count(), 0);
+
+    // An invalid update (wrong zone) is answered at once, never staged.
+    let mut s = Srv::new();
+    assert!(s.set_domain("example.com"));
+    let mut c = Client::new(4, "host-d", &[("inst", "_ipps._tcp")]);
+    let m = c.message();
+    match s.stage_update(t(1), &m, &SoftCrypto, &mut out) {
+        StageOutcome::Reply(r) => assert_eq!(r.rcode, rcode::REFUSED),
+        o => panic!("expected an immediate reply, got {o:?}"),
+    }
+    assert_eq!(s.staged_update_id(), None);
+
+    // A second update while one is staged is refused (single slot); an
+    // unknown completion id is ignored and leaves the staged update in place.
+    let mut s = Srv::new();
+    let mut c1 = Client::new(5, "host-e", &[("inst", "_ipps._tcp")]);
+    let m1 = c1.message();
+    let StageOutcome::Staged(id1) = s.stage_update(t(1), &m1, &SoftCrypto, &mut out) else {
+        panic!("expected a staged update");
+    };
+    let mut c2 = Client::new(6, "host-f", &[("inst2", "_ipps._tcp")]);
+    let m2 = c2.message();
+    match s.stage_update(t(1), &m2, &SoftCrypto, &mut out) {
+        StageOutcome::Reply(r) => assert_eq!(r.rcode, rcode::SERVER_FAILURE),
+        o => panic!("expected SERVFAIL, got {o:?}"),
+    }
+    assert!(
+        s.complete_update(
+            id1.wrapping_add(7),
+            ServiceUpdateResult::Accepted,
+            t(1),
+            &mut out
+        )
+        .is_none()
+    );
+    assert_eq!(s.staged_update_id(), Some(id1));
+}
