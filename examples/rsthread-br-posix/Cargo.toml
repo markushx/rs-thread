@@ -32,6 +32,8 @@ rs-thread-instance = { workspace = true, features = ["srp-server", "bbr-server",
 rs-thread-platform = { workspace = true }
 rs-thread-core = { workspace = true }
 rs-thread-br = { workspace = true }
+# Backbone Router types (BackboneConflict) for the cross-BBR CoAP dispatch.
+rs-thread-mesh = { workspace = true }
 rs-thread-ncp = { workspace = true, features = ["radio-spinel"] }
 embassy-sync = { workspace = true }
 # Host binary must provide the `critical-section` implementation that

@@ -881,6 +881,14 @@ async fn main() -> Result<()> {
                         let Ok(prefix) = NetPrefix::from_addr(&p.prefix, p.prefix_len) else {
                             return;
                         };
+                        if p.lifetime == 0 {
+                            // Zero-lifetime RIO withdraws the route (RFC 4191
+                            // §3.1); drop it from Network Data (ADR 0004 step 5).
+                            if let Err(e) = inst.remove_external_route(&prefix) {
+                                log::debug!("withdraw route {}/{}: {e:?}", p.prefix, p.prefix_len);
+                            }
+                            return;
+                        }
                         let cfg = ExternalRouteConfig {
                             prefix,
                             preference: 0,
@@ -983,6 +991,143 @@ async fn main() -> Result<()> {
                                 Ok(_) => {}
                                 Err(e) => log::warn!("backbone ND: recv: {e}"),
                             },
+                        }
+                    }
+                });
+            }
+
+            // Backbone CoAP (ADR 0004, step 3): join the All-Network-BBRs
+            // multicast group on the backbone link and act as a cross-BBR
+            // responder — answer a peer's Backbone Query (`b/bq`) for a DUA we
+            // proxy, and process a peer's Backbone Answer (`b/ba`), removing a
+            // local proxy entry when the DUA is duplicated elsewhere.
+            if backbone_router {
+                let backbone_if = args.backbone().to_string();
+                tokio::task::spawn_local(async move {
+                    // The group is keyed by the Mesh-Local Prefix, so wait until
+                    // the node has a mesh-local address, then open the socket.
+                    let mlp = loop {
+                        let ml = rsthread.with(|inst, _| inst.ml_eid());
+                        if !ml.is_unspecified() {
+                            let o = ml.octets();
+                            break [o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7]];
+                        }
+                        rsthread.wait_changed().await;
+                    };
+                    let bb =
+                        match rs_thread_br::backbone::BackboneSocket::open(&backbone_if, mlp) {
+                            Ok(bb) => bb,
+                            Err(e) => {
+                                log::warn!(
+                                    "backbone CoAP disabled: cannot open UDP socket on \
+                                     {backbone_if}: {e}"
+                                );
+                                return;
+                            }
+                        };
+                    log::info!(
+                        "backbone CoAP on {backbone_if} (All-Network-BBRs {})",
+                        bb.group()
+                    );
+                    // DUAs for which a Backbone Query (DAD) has already been sent.
+                    let mut queried: HashSet<std::net::Ipv6Addr> = HashSet::new();
+                    loop {
+                        tokio::select! {
+                            // A proxied-DUA set change: for each newly registered
+                            // DUA send a Backbone Query (duplicate detection) and a
+                            // proactive Backbone Answer so peer BBRs refresh their
+                            // caches; forget DUAs that are no longer proxied.
+                            _ = rsthread.wait_changed() => {
+                                let want: HashSet<std::net::Ipv6Addr> = rsthread
+                                    .with(|inst, _| inst.bbr_proxied_duas())
+                                    .into_iter()
+                                    .collect();
+                                let fresh: Vec<std::net::Ipv6Addr> =
+                                    want.difference(&queried).copied().collect();
+                                for dua in fresh {
+                                    let mut qbuf = [0u8; 64];
+                                    let qn = match rs_thread_mesh::backbone::build_backbone_query(
+                                        &dua, &mut qbuf,
+                                    ) {
+                                        Ok(n) => n,
+                                        Err(e) => {
+                                            log::warn!("backbone CoAP: build b/bq for {dua}: {e:?}");
+                                            continue;
+                                        }
+                                    };
+                                    if let Err(e) = bb.send_query(&qbuf[..qn]).await {
+                                        log::warn!("backbone CoAP: send b/bq for {dua}: {e}");
+                                    }
+                                    let proactive = rsthread.with(|inst, now| {
+                                        let name = inst
+                                            .active_dataset(now)
+                                            .as_ref()
+                                            .and_then(|d| d.tlvs().network_name().ok())
+                                            .map(|n| n.as_str().to_owned())
+                                            .unwrap_or_default();
+                                        inst.bbr_server()
+                                            .handle_backbone_query(&qbuf[..qn], &name)
+                                            .map(|v| v.to_vec())
+                                    });
+                                    if let Some(ans) = proactive
+                                        && let Err(e) = bb.send_answer(&ans).await
+                                    {
+                                        log::warn!("backbone CoAP: proactive b/ba for {dua}: {e}");
+                                    }
+                                }
+                                queried = want;
+                            }
+                            // A datagram from a peer Backbone Router.
+                            recvd = bb.recv() => {
+                                let (buf, from) = match recvd {
+                                    Ok(v) => v,
+                                    Err(e) => {
+                                        log::warn!("backbone CoAP: recv: {e}");
+                                        continue;
+                                    }
+                                };
+                                match rs_thread_br::backbone::parse(&buf) {
+                                    rs_thread_br::backbone::Incoming::Query(payload) => {
+                                        let answer = rsthread.with(|inst, now| {
+                                            let name = inst
+                                                .active_dataset(now)
+                                                .as_ref()
+                                                .and_then(|d| d.tlvs().network_name().ok())
+                                                .map(|n| n.as_str().to_owned())
+                                                .unwrap_or_default();
+                                            inst.bbr_server()
+                                                .handle_backbone_query(payload, &name)
+                                                .map(|v| v.to_vec())
+                                        });
+                                        if let Some(ans) = answer {
+                                            match bb.send_answer(&ans).await {
+                                                Ok(()) => log::debug!(
+                                                    "backbone CoAP: answered b/bq from {from}"
+                                                ),
+                                                Err(e) => {
+                                                    log::warn!("backbone CoAP: send b/ba: {e}")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    rs_thread_br::backbone::Incoming::Answer(payload) => {
+                                        let conflict = rsthread.with(|inst, _| {
+                                            inst.bbr_server().handle_backbone_answer(payload)
+                                        });
+                                        if let rs_thread_mesh::bbr_server::BackboneConflict::Duplicate(
+                                            iid,
+                                        ) = conflict
+                                        {
+                                            log::warn!(
+                                                "backbone CoAP: DUA duplicate on backbone \
+                                                 (ML-EID {:02x?}) reported by {from}",
+                                                iid.0
+                                            );
+                                        }
+                                    }
+                                    rs_thread_br::backbone::Incoming::Other => {}
+                                }
+                            }
                         }
                     }
                 });

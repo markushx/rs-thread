@@ -13,8 +13,10 @@
 //! 3. **Backbone RA ingestion** — [`parse_ra`] reads the Prefix Information
 //!    (RFC 4861) and Route Information (RFC 4191) options out of a Router
 //!    Advertisement received from another backbone router (ADR 0004 step 5).
-//!    Wiring the receive socket and pushing the learned routes into Thread
-//!    Network Data is still to come.
+//!    [`RoutingManager::run_with`] receives RAs on the backbone socket and
+//!    hands each Route Information Option to its callback: a non-zero lifetime
+//!    publishes the route into Thread Network Data, a zero lifetime withdraws
+//!    it (RFC 4191 §3.1).
 //!
 //! # Sending RAs
 //!
@@ -128,10 +130,12 @@ impl RoutingManager {
     /// Like [`run`](Self::run), but also **ingests** Router Advertisements
     /// received on the backbone link (ADR 0004 step 5): each one is parsed
     /// with [`parse_ra`], and `on_route` is called once per Route Information
-    /// Option with a non-zero lifetime (the backbone routes a Border Router
-    /// pushes into Thread Network Data). On-link Prefix Information options
-    /// are logged but not forwarded; our own advertisements are ignored
-    /// (multicast loopback is disabled).
+    /// Option (the backbone routes a Border Router pushes into, or withdraws
+    /// from, Thread Network Data). A non-zero [`DiscoveredPrefix::lifetime`]
+    /// advertises the route; a zero lifetime withdraws it (RFC 4191 §3.1), so
+    /// the caller removes the matching external route. On-link Prefix
+    /// Information options are logged but not forwarded; our own
+    /// advertisements are ignored (multicast loopback is disabled).
     pub async fn run_with(
         &mut self,
         mut on_route: impl FnMut(DiscoveredPrefix),
@@ -204,10 +208,13 @@ impl RoutingManager {
                                 );
                                 on_route(p);
                             }
-                            PrefixKind::Route => log::debug!(
-                                "RoutingManager: route {}/{} withdrawn by {from}",
-                                p.prefix, p.prefix_len
-                            ),
+                            PrefixKind::Route => {
+                                log::info!(
+                                    "RoutingManager: route {}/{} withdrawn by {from}",
+                                    p.prefix, p.prefix_len
+                                );
+                                on_route(p);
+                            }
                             PrefixKind::OnLink => log::debug!(
                                 "RoutingManager: on-link prefix {}/{} advertised by {from}",
                                 p.prefix, p.prefix_len
@@ -508,6 +515,27 @@ mod ra_tests {
         assert_eq!(ra.prefixes[0].kind, PrefixKind::Route);
         assert_eq!(ra.prefixes[0].prefix, prefix);
         assert_eq!(ra.prefixes[0].lifetime, 900);
+    }
+
+    #[test]
+    fn zero_lifetime_rio_parses_as_withdrawal() {
+        // A Route Information Option with lifetime 0 withdraws the route
+        // (RFC 4191 §3.1); run_with forwards it so the caller removes the
+        // matching external route (ADR 0004 step 5).
+        let mut pkt = [0u8; 32];
+        pkt[0] = 134; // RA
+        pkt[16] = 24; // RIO
+        pkt[17] = 2; // 16 bytes
+        pkt[18] = 64; // /64
+        // bytes 20..24 (lifetime) left at 0
+        let prefix: Ipv6Addr = "fd00:dead:beef::".parse().unwrap();
+        pkt[24..32].copy_from_slice(&prefix.octets()[..8]);
+        let ra = parse_ra(&pkt).unwrap();
+        assert_eq!(ra.prefixes.len(), 1);
+        let p = ra.prefixes[0];
+        assert_eq!(p.kind, PrefixKind::Route);
+        assert_eq!(p.prefix, prefix);
+        assert_eq!(p.lifetime, 0);
     }
 
     #[test]
