@@ -27,12 +27,17 @@
 //!                                     .handle_backbone_answer(payload)
 //! ```
 //!
+//! The daemon drives it both ways: on a new DUA registration it multicasts a
+//! Backbone Query (duplicate detection) and a proactive Backbone Answer with
+//! [`BackboneSocket::send_query`] / [`BackboneSocket::send_answer`], and it
+//! answers / processes peers' messages on [`BackboneSocket::recv`].
+//!
 //! # Still open
 //!
-//! Sending a Backbone Query proactively on DUA registration and the
-//! `/a/aq` → `/b/bq` extension on the Leader/PBBR side are not wired yet
-//! (ADR 0004 step 3). The socket is a responder: it answers peer queries and
-//! processes peer answers.
+//! The `/a/aq` → `/b/bq` extension on the Leader/PBBR side (extending an
+//! unresolved mesh Address Query into a Backbone Query) is not wired yet
+//! (ADR 0004 step 3): a device's Address Query is handled inside the Thread
+//! stack, so it needs a mesh-to-host seam rather than host I/O alone.
 
 use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6};
 
@@ -83,35 +88,41 @@ pub fn parse(datagram: &[u8]) -> Incoming<'_> {
 
 /// Builds the non-confirmable CoAP `POST` datagrams a Backbone Router sends on
 /// the backbone link, keeping a monotonic Message ID across messages.
+///
+/// The Message ID counter is interior-mutable so encoding takes `&self`: the
+/// [`BackboneSocket`] sends from a `tokio::select!` loop whose other branch
+/// receives, and both borrow the socket shared.
 #[derive(Debug, Clone)]
 pub struct BackboneCoap {
-    next_mid: u16,
+    next_mid: core::cell::Cell<u16>,
 }
 
 impl BackboneCoap {
     /// Creates a new encoder with a fresh Message ID sequence.
     #[must_use]
     pub fn new() -> Self {
-        Self { next_mid: 1 }
+        Self {
+            next_mid: core::cell::Cell::new(1),
+        }
     }
 
     /// Encodes a Backbone Query (`b/bq`) carrying `payload` (a Target EID TLV,
     /// e.g. from `rs_thread_mesh::backbone::build_backbone_query`) into `out`,
     /// returning the datagram length.
-    pub fn query(&mut self, payload: &[u8], out: &mut [u8]) -> Result<usize> {
+    pub fn query(&self, payload: &[u8], out: &mut [u8]) -> Result<usize> {
         self.post(Uri::BackboneQuery, payload, out)
     }
 
     /// Encodes a Backbone Answer (`b/ba`) carrying `payload` (the answer TLVs,
     /// e.g. from `BbrServer::handle_backbone_query`) into `out`, returning the
     /// datagram length.
-    pub fn answer(&mut self, payload: &[u8], out: &mut [u8]) -> Result<usize> {
+    pub fn answer(&self, payload: &[u8], out: &mut [u8]) -> Result<usize> {
         self.post(Uri::BackboneAnswer, payload, out)
     }
 
-    fn post(&mut self, uri: Uri, payload: &[u8], out: &mut [u8]) -> Result<usize> {
-        let mid = self.next_mid;
-        self.next_mid = self.next_mid.wrapping_add(1);
+    fn post(&self, uri: Uri, payload: &[u8], out: &mut [u8]) -> Result<usize> {
+        let mid = self.next_mid.get();
+        self.next_mid.set(mid.wrapping_add(1));
         // A non-confirmable multicast request needs no response matching, so a
         // short Message-ID-derived token is sufficient and unique per message.
         let token = mid.to_be_bytes();
@@ -204,7 +215,7 @@ impl BackboneSocket {
 
     /// Multicasts a Backbone Query (`b/bq`) carrying `query_payload` (a Target
     /// EID TLV) to the All-Network-BBRs group.
-    pub async fn send_query(&mut self, query_payload: &[u8]) -> std::io::Result<()> {
+    pub async fn send_query(&self, query_payload: &[u8]) -> std::io::Result<()> {
         let mut buf = [0u8; 256];
         let n = self
             .coap
@@ -214,7 +225,7 @@ impl BackboneSocket {
     }
 
     /// Multicasts a Backbone Answer (`b/ba`) carrying `answer_payload`.
-    pub async fn send_answer(&mut self, answer_payload: &[u8]) -> std::io::Result<()> {
+    pub async fn send_answer(&self, answer_payload: &[u8]) -> std::io::Result<()> {
         let mut buf = [0u8; 256];
         let n = self
             .coap
@@ -285,7 +296,7 @@ mod tests {
 
     #[test]
     fn query_roundtrips_through_parse() {
-        let mut coap = BackboneCoap::new();
+        let coap = BackboneCoap::new();
         let mut buf = [0u8; 128];
         let n = coap.query(TARGET_TLV, &mut buf).unwrap();
         match parse(&buf[..n]) {
@@ -296,7 +307,7 @@ mod tests {
 
     #[test]
     fn answer_roundtrips_through_parse() {
-        let mut coap = BackboneCoap::new();
+        let coap = BackboneCoap::new();
         let mut buf = [0u8; 128];
         // The answer payload is opaque here; any TLV set round-trips.
         let payload: &[u8] = &[0x00, 0x02, 0xaa, 0xbb];
@@ -309,7 +320,7 @@ mod tests {
 
     #[test]
     fn built_messages_are_non_confirmable_posts() {
-        let mut coap = BackboneCoap::new();
+        let coap = BackboneCoap::new();
         let mut buf = [0u8; 128];
         let n = coap.query(TARGET_TLV, &mut buf).unwrap();
         let msg = Message::parse(&buf[..n]).unwrap();
@@ -320,7 +331,7 @@ mod tests {
 
     #[test]
     fn message_id_advances_per_message() {
-        let mut coap = BackboneCoap::new();
+        let coap = BackboneCoap::new();
         let mut a = [0u8; 128];
         let mut b = [0u8; 128];
         let na = coap.query(TARGET_TLV, &mut a).unwrap();
