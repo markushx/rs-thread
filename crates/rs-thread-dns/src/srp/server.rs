@@ -449,6 +449,42 @@ pub struct Reply {
     pub rcode: u8,
 }
 
+/// Counts of the SRP update responses the server has sent, by DNS response
+/// code — mirroring OpenThread `otSrpServerResponseCounters`
+/// (`otSrpServerGetResponseCounters`). Only responses to SRP UPDATE messages
+/// are counted; DNS-SD query responses are separate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct ResponseCounters {
+    /// `NOERROR` (0) — successful updates.
+    pub success: u32,
+    /// `SERVFAIL` (2).
+    pub server_failure: u32,
+    /// `FORMERR` (1).
+    pub format_error: u32,
+    /// `YXDOMAIN` (6) — an SRP name conflict.
+    pub name_exists: u32,
+    /// `REFUSED` (5).
+    pub refused: u32,
+    /// Any other response code.
+    pub other: u32,
+}
+
+impl ResponseCounters {
+    /// Records one response with code `rcode` (saturating).
+    fn record(&mut self, rcode: u8) {
+        let slot = match rcode {
+            rcode::SUCCESS => &mut self.success,
+            rcode::SERVER_FAILURE => &mut self.server_failure,
+            rcode::FORMAT_ERROR => &mut self.format_error,
+            rcode::NAME_EXISTS => &mut self.name_exists,
+            rcode::REFUSED => &mut self.refused,
+            _ => &mut self.other,
+        };
+        *slot = slot.saturating_add(1);
+    }
+}
+
 // ------------------------------------------------------------ the server
 
 struct PService {
@@ -505,6 +541,7 @@ pub struct SrpServer<const H: usize, const S: usize, const U: usize> {
     lease: LeaseConfig,
     domain: WireName,
     next_id: u16,
+    counters: ResponseCounters,
 }
 
 impl<const H: usize, const S: usize, const U: usize> Default for SrpServer<H, S, U> {
@@ -523,7 +560,13 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
             lease: LeaseConfig::default(),
             domain: WireName::from_dotted(DEFAULT_DOMAIN).unwrap_or_else(WireName::new_root),
             next_id: 0,
+            counters: ResponseCounters::default(),
         }
+    }
+
+    /// The SRP update response counters (OT `otSrpServerGetResponseCounters`).
+    pub const fn response_counters(&self) -> ResponseCounters {
+        self.counters
     }
 
     /// The TTL limits.
@@ -667,6 +710,7 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
         };
         hdr.rcode = rc;
         w.set_header(&hdr);
+        self.counters.record(rc);
         Some(Reply {
             len: w.len(),
             committed,
