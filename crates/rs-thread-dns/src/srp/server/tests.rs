@@ -167,6 +167,39 @@ fn register_and_response() {
 }
 
 #[test]
+fn response_counters_track_rcodes() {
+    // A fresh server starts at zero.
+    let mut s = Srv::new();
+    assert_eq!(s.response_counters(), ResponseCounters::default());
+
+    // A successful registration bumps `success`.
+    let mut c = Client::new(1, "host-a", &[("inst", "_ipps._tcp")]);
+    let m = c.message();
+    let (r, _) = send(&mut s, t(1), &m);
+    assert_eq!(r.rcode, rcode::SUCCESS);
+    let ctr = s.response_counters();
+    assert_eq!(ctr.success, 1);
+    assert_eq!(
+        ctr,
+        ResponseCounters {
+            success: 1,
+            ..Default::default()
+        }
+    );
+
+    // An update whose zone is not the server's domain is REFUSED.
+    let mut s2 = Srv::new();
+    assert!(s2.set_domain("example.com"));
+    let mut c2 = Client::new(2, "host-b", &[("inst", "_ipps._tcp")]);
+    let m2 = c2.message();
+    let (r2, _) = send(&mut s2, t(1), &m2);
+    assert_eq!(r2.rcode, rcode::REFUSED);
+    let ctr2 = s2.response_counters();
+    assert_eq!(ctr2.refused, 1);
+    assert_eq!(ctr2.success, 0);
+}
+
+#[test]
 fn lease_is_clamped_and_reported() {
     let mut s = Srv::new();
     assert!(s.set_lease_config(LeaseConfig {

@@ -11,7 +11,7 @@ use rs_thread_core::settings::SettingsKey;
 use rs_thread_core::time::Instant;
 use rs_thread_core::{Error, Result};
 use rs_thread_dns::srp::server::{
-    ANYCAST_PORT, LeaseConfig, SrpServer, TtlConfig, UDP_PORT_MAX, UDP_PORT_MIN,
+    ANYCAST_PORT, LeaseConfig, ResponseCounters, SrpServer, TtlConfig, UDP_PORT_MAX, UDP_PORT_MIN,
 };
 use rs_thread_mesh::netdata::local::ServiceConfig;
 use rs_thread_mesh::netdata::publisher::{DnsSrpService, PublisherEvent};
@@ -108,6 +108,12 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
     /// The registered hosts and services.
     pub fn srp_server_store(&self) -> &SrpServerStore {
         &self.dnssrp.srpd.store
+    }
+
+    /// The SRP update response counters, by DNS response code (OT
+    /// `otSrpServerGetResponseCounters`).
+    pub fn srp_server_response_counters(&self) -> ResponseCounters {
+        self.dnssrp.srpd.store.response_counters()
     }
 
     /// The port the server listens on (or will, once running); 0 before one
