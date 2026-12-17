@@ -5,33 +5,45 @@
 //! and a **Backbone Answer** (`b/ba`). Both are non-confirmable CoAP `POST`
 //! requests whose payload is a Thread TLV set.
 //!
-//! This module is the **host transport framing**: it wraps a TLV payload in a
-//! CoAP datagram ([`BackboneCoap::query`] / [`BackboneCoap::answer`]) and
-//! classifies a received datagram back into its TMF payload ([`parse`]). It is
-//! deliberately payload-agnostic — the TLV layer lives in
-//! `rs_thread_mesh::backbone` and the handlers in
-//! `rs_thread_mesh::bbr_server::BbrServer` (reached on the host through
-//! `Instance::bbr_server()`), so the daemon glues the two together:
+//! The module has two layers:
+//!
+//! - **Framing** (payload-agnostic, unit-tested): [`BackboneCoap::query`] /
+//!   [`BackboneCoap::answer`] wrap a TLV payload in a CoAP datagram, and
+//!   [`parse`] classifies a received datagram back into its TMF payload. The
+//!   TLV layer lives in `rs_thread_mesh::backbone`.
+//! - **Transport** ([`BackboneSocket`]): a UDP socket on the backbone
+//!   interface bound to [`BACKBONE_UDP_PORT`] and joined to the
+//!   [`all_network_backbone_routers`] multicast group, modelled on
+//!   [`crate::backbone_nd`] / [`crate::routing`].
+//!
+//! The handlers live in `rs_thread_mesh::bbr_server::BbrServer`, reached on the
+//! host through `Instance::bbr_server()`, so the daemon glues the layers:
 //!
 //! ```text
-//! recv datagram ─ parse ─▶ Query(payload) ─▶ inst.bbr_server()
-//!                                              .handle_backbone_query(payload, name)
-//!                             │ Some(answer) ─▶ BackboneCoap::answer ─▶ send b/ba
+//! BackboneSocket::recv ─ parse ─▶ Query(payload) ─▶ inst.bbr_server()
+//!                                     .handle_backbone_query(payload, name)
+//!                             │ Some(answer) ─▶ BackboneSocket::send_answer
 //!                          ─▶ Answer(payload) ─▶ inst.bbr_server()
-//!                                              .handle_backbone_answer(payload)
+//!                                     .handle_backbone_answer(payload)
 //! ```
 //!
-//! # Not wired yet
+//! # Still open
 //!
-//! Binding the UDP socket to the backbone interface and joining the
-//! All-Network-Backbone-Routers multicast group (and the backbone CoAP port)
-//! are the remaining step-3 pieces; those interop-critical constants are not
-//! yet defined in the tree (see ADR 0004). The framing here is independent of
-//! them and is exercised by unit tests.
+//! Sending a Backbone Query proactively on DUA registration and the
+//! `/a/aq` → `/b/bq` extension on the Leader/PBBR side are not wired yet
+//! (ADR 0004 step 3). The socket is a responder: it answers peer queries and
+//! processes peer answers.
+
+use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6};
+
+use socket2::{Domain, Protocol, Socket, Type as SockType};
+use tokio::io::unix::AsyncFd;
 
 use rs_thread_coap::message::{Code, Message, MessageBuilder, Type};
 use rs_thread_coap::uri::Uri;
 use rs_thread_core::Result;
+
+use crate::routing::get_if_index;
 
 /// A received backbone datagram, classified by its Uri-Path.
 ///
@@ -115,6 +127,152 @@ impl Default for BackboneCoap {
     }
 }
 
+// ── Host backbone UDP transport ──────────────────────────────────────────────
+
+/// The backbone TMF UDP port (OpenThread `BackboneRouter::kBackboneUdpPort`).
+pub const BACKBONE_UDP_PORT: u16 = 61631;
+
+/// The All-Network-Backbone-Routers multicast address for a network with the
+/// given Mesh-Local Prefix: `ff32:40:<mlp>::3`.
+///
+/// It is an RFC 3306 network-prefix multicast address — flags 3, link-local
+/// scope (2), prefix length `0x40`, the Mesh-Local Prefix in bytes 4–11, and
+/// group ID 3 — matching OpenThread's `Local::mAllNetworkBackboneRouters`.
+/// Backbone Routers join it on the backbone interface to exchange `b/bq` and
+/// `b/ba`.
+#[must_use]
+pub fn all_network_backbone_routers(mesh_local_prefix: [u8; 8]) -> Ipv6Addr {
+    let mut a = [0u8; 16];
+    a[0] = 0xff;
+    a[1] = 0x32; // flags = 3, scope = 2 (link-local)
+    a[3] = 0x40; // prefix length (bits)
+    a[4..12].copy_from_slice(&mesh_local_prefix);
+    a[15] = 0x03; // group ID
+    Ipv6Addr::from(a)
+}
+
+/// Largest backbone datagram read in one call (a Backbone Query / Answer is
+/// well under this).
+const RX_BUF: usize = 1500;
+
+/// A UDP socket on the backbone interface for the cross-Backbone-Router `b/bq`
+/// / `b/ba` exchange: bound to [`BACKBONE_UDP_PORT`] and joined to the
+/// [`all_network_backbone_routers`] multicast group, so backbone peers' queries
+/// and answers are delivered here and this Backbone Router's replies reach the
+/// group.
+#[derive(Debug)]
+pub struct BackboneSocket {
+    sock: AsyncFd<Socket>,
+    if_index: u32,
+    group: Ipv6Addr,
+    coap: BackboneCoap,
+}
+
+impl BackboneSocket {
+    /// Opens the socket on `ifname`, joining the All-Network-BBRs group derived
+    /// from `mesh_local_prefix`.
+    pub fn open(ifname: &str, mesh_local_prefix: [u8; 8]) -> std::io::Result<Self> {
+        let if_index = get_if_index(ifname)?;
+        let group = all_network_backbone_routers(mesh_local_prefix);
+
+        let sock = Socket::new(Domain::IPV6, SockType::DGRAM, Some(Protocol::UDP))?;
+        sock.set_nonblocking(true)?;
+        sock.set_reuse_address(true)?;
+        sock.set_only_v6(true)?;
+        let bind = SocketAddrV6::new(Ipv6Addr::UNSPECIFIED, BACKBONE_UDP_PORT, 0, 0);
+        sock.bind(&SocketAddr::V6(bind).into())?;
+        sock.set_multicast_if_v6(if_index)?;
+        sock.join_multicast_v6(&group, if_index)?;
+
+        // AsyncFd::new is deprecated in favour of the unsafe AsyncFd::register,
+        // but socket2::Socket is I/O-safe (it owns its fd).
+        #[allow(deprecated)]
+        let sock = AsyncFd::new(sock)?;
+        Ok(Self {
+            sock,
+            if_index,
+            group,
+            coap: BackboneCoap::new(),
+        })
+    }
+
+    /// The All-Network-BBRs group this socket is joined to.
+    #[must_use]
+    pub fn group(&self) -> Ipv6Addr {
+        self.group
+    }
+
+    /// Multicasts a Backbone Query (`b/bq`) carrying `query_payload` (a Target
+    /// EID TLV) to the All-Network-BBRs group.
+    pub async fn send_query(&mut self, query_payload: &[u8]) -> std::io::Result<()> {
+        let mut buf = [0u8; 256];
+        let n = self
+            .coap
+            .query(query_payload, &mut buf)
+            .map_err(encode_err)?;
+        self.send(&buf[..n]).await
+    }
+
+    /// Multicasts a Backbone Answer (`b/ba`) carrying `answer_payload`.
+    pub async fn send_answer(&mut self, answer_payload: &[u8]) -> std::io::Result<()> {
+        let mut buf = [0u8; 256];
+        let n = self
+            .coap
+            .answer(answer_payload, &mut buf)
+            .map_err(encode_err)?;
+        self.send(&buf[..n]).await
+    }
+
+    async fn send(&self, datagram: &[u8]) -> std::io::Result<()> {
+        let to = SocketAddr::V6(SocketAddrV6::new(
+            self.group,
+            BACKBONE_UDP_PORT,
+            0,
+            self.if_index,
+        ));
+        let to = socket2::SockAddr::from(to);
+        loop {
+            let mut guard = self.sock.writable().await?;
+            match guard.try_io(|inner| inner.get_ref().send_to(datagram, &to).map(|_| ())) {
+                Ok(result) => return result,
+                Err(_would_block) => continue,
+            }
+        }
+    }
+
+    /// Awaits one datagram, returning its bytes and source address. Classify it
+    /// with [`parse`].
+    pub async fn recv(&self) -> std::io::Result<(Vec<u8>, Ipv6Addr)> {
+        use std::os::fd::AsRawFd;
+        let fd = self.sock.get_ref().as_raw_fd();
+        loop {
+            let mut guard = self.sock.readable().await?;
+            let mut buf = [0u8; RX_BUF];
+            // `nix::recvfrom` is a safe wrapper over a plain `&mut [u8]`; an
+            // IPv6 UDP socket always reports an IPv6 source.
+            let io = guard.try_io(|_| {
+                nix::sys::socket::recvfrom::<nix::sys::socket::SockaddrIn6>(fd, &mut buf)
+                    .map_err(std::io::Error::from)
+            });
+            match io {
+                Ok(Ok((n, from))) => {
+                    let ip = from.map(|s| s.ip()).unwrap_or(Ipv6Addr::UNSPECIFIED);
+                    return Ok((buf[..n].to_vec(), ip));
+                }
+                Ok(Err(e)) => return Err(e),
+                Err(_would_block) => continue,
+            }
+        }
+    }
+}
+
+fn encode_err(e: rs_thread_core::Error) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("backbone CoAP encode: {e:?}"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +334,28 @@ mod tests {
         let mut b = MessageBuilder::new(out, ty, code, mid, &[]).unwrap();
         b.uri_path(path).unwrap();
         b.finish_with_payload(payload).unwrap()
+    }
+
+    #[test]
+    fn all_network_bbr_group_matches_openthread() {
+        // ff32:40:<mesh-local prefix>::3 (OpenThread Local::mAllNetworkBackboneRouters).
+        let mlp = [0xfd, 0x00, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc];
+        let g = all_network_backbone_routers(mlp);
+        let o = g.octets();
+        assert_eq!(o[0], 0xff);
+        assert_eq!(o[1], 0x32); // flags 3, scope 2 (link-local)
+        assert_eq!(o[2], 0x00);
+        assert_eq!(o[3], 0x40); // prefix length
+        assert_eq!(&o[4..12], &mlp); // mesh-local prefix
+        assert_eq!(&o[12..15], &[0, 0, 0]);
+        assert_eq!(o[15], 0x03); // group ID
+        assert_eq!(
+            g,
+            "ff32:40:fd00:1234:5678:9abc::3"
+                .parse::<Ipv6Addr>()
+                .unwrap()
+        );
+        assert!(g.is_multicast());
     }
 
     #[test]

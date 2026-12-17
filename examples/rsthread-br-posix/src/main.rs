@@ -996,6 +996,90 @@ async fn main() -> Result<()> {
                 });
             }
 
+            // Backbone CoAP (ADR 0004, step 3): join the All-Network-BBRs
+            // multicast group on the backbone link and act as a cross-BBR
+            // responder — answer a peer's Backbone Query (`b/bq`) for a DUA we
+            // proxy, and process a peer's Backbone Answer (`b/ba`), removing a
+            // local proxy entry when the DUA is duplicated elsewhere.
+            if backbone_router {
+                let backbone_if = args.backbone().to_string();
+                tokio::task::spawn_local(async move {
+                    // The group is keyed by the Mesh-Local Prefix, so wait until
+                    // the node has a mesh-local address, then open the socket.
+                    let mlp = loop {
+                        let ml = rsthread.with(|inst, _| inst.ml_eid());
+                        if !ml.is_unspecified() {
+                            let o = ml.octets();
+                            break [o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7]];
+                        }
+                        rsthread.wait_changed().await;
+                    };
+                    let mut bb =
+                        match rs_thread_br::backbone::BackboneSocket::open(&backbone_if, mlp) {
+                            Ok(bb) => bb,
+                            Err(e) => {
+                                log::warn!(
+                                    "backbone CoAP disabled: cannot open UDP socket on \
+                                     {backbone_if}: {e}"
+                                );
+                                return;
+                            }
+                        };
+                    log::info!(
+                        "backbone CoAP on {backbone_if} (All-Network-BBRs {})",
+                        bb.group()
+                    );
+                    loop {
+                        let (buf, from) = match bb.recv().await {
+                            Ok(v) => v,
+                            Err(e) => {
+                                log::warn!("backbone CoAP: recv: {e}");
+                                continue;
+                            }
+                        };
+                        match rs_thread_br::backbone::parse(&buf) {
+                            rs_thread_br::backbone::Incoming::Query(payload) => {
+                                let answer = rsthread.with(|inst, now| {
+                                    let name = inst
+                                        .active_dataset(now)
+                                        .as_ref()
+                                        .and_then(|d| d.tlvs().network_name().ok())
+                                        .map(|n| n.as_str().to_owned())
+                                        .unwrap_or_default();
+                                    inst.bbr_server()
+                                        .handle_backbone_query(payload, &name)
+                                        .map(|v| v.to_vec())
+                                });
+                                if let Some(ans) = answer {
+                                    match bb.send_answer(&ans).await {
+                                        Ok(()) => {
+                                            log::debug!("backbone CoAP: answered b/bq from {from}")
+                                        }
+                                        Err(e) => log::warn!("backbone CoAP: send b/ba: {e}"),
+                                    }
+                                }
+                            }
+                            rs_thread_br::backbone::Incoming::Answer(payload) => {
+                                let conflict = rsthread.with(|inst, _| {
+                                    inst.bbr_server().handle_backbone_answer(payload)
+                                });
+                                if let rs_thread_mesh::bbr_server::BackboneConflict::Duplicate(
+                                    iid,
+                                ) = conflict
+                                {
+                                    log::warn!(
+                                        "backbone CoAP: DUA duplicate on backbone \
+                                         (ML-EID {:02x?}) reported by {from}",
+                                        iid.0
+                                    );
+                                }
+                            }
+                            rs_thread_br::backbone::Incoming::Other => {}
+                        }
+                    }
+                });
+            }
+
             // SRP bridge: watches Instance SRP server for host/service changes
             // and mirrors them to the mDNS daemon on the backbone.
             let srp2 = Rc::clone(&srp);
