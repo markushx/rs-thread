@@ -650,3 +650,54 @@ fn staged_update_commits_or_rejects() {
     );
     assert_eq!(s.staged_update_id(), Some(id1));
 }
+
+#[test]
+fn dnssd_truncates_oversized_response() {
+    use crate::wire::{Header, Parser, Writer, class, opcode};
+
+    fn query(qname: &str, qtype: u16) -> Vec<u8> {
+        let mut buf = [0u8; 256];
+        let mut w = Writer::new(&mut buf).unwrap();
+        let qn = WireName::from_dotted(qname).unwrap();
+        w.write_wire_name(qn.as_bytes(), true).unwrap();
+        w.put_u16(qtype).unwrap();
+        w.put_u16(class::IN).unwrap();
+        w.set_header(&Header {
+            id: 0x55,
+            response: false,
+            opcode: opcode::QUERY,
+            qd: 1,
+            ..Header::default()
+        });
+        let n = w.len();
+        buf[..n].to_vec()
+    }
+
+    let mut s = Srv::new();
+    let mut a = Client::new(1, "h1", &[("ins1", "_a._tcp")]);
+    send(&mut s, t(1), &a.message());
+    let mut b = Client::new(2, "h2", &[("ins2", "_a._tcp")]);
+    send(&mut s, t(1), &b.message());
+    let q = query("_A._tcp.default.service.arpa", rtype::PTR);
+
+    // A buffer that fits the header + question but not a full record: the
+    // response is truncated with TC set (not SERVFAIL) and parses cleanly,
+    // with every counted record complete.
+    let mut small = [0u8; 50];
+    let n = s.handle_query(t(10), &q, &mut small).unwrap();
+    let (mut p, h) = Parser::new(&small[..n]).unwrap();
+    assert!(h.tc);
+    assert_eq!(h.rcode, rcode::SUCCESS);
+    p.question().unwrap();
+    for _ in 0..h.an {
+        p.record().unwrap();
+    }
+
+    // A large buffer fits the whole browse answer: no truncation.
+    let mut big = [0u8; 1232];
+    let n = s.handle_query(t(10), &q, &mut big).unwrap();
+    let (_, h) = Parser::new(&big[..n]).unwrap();
+    assert!(!h.tc);
+    assert_eq!(h.rcode, rcode::SUCCESS);
+    assert!(h.an >= 2);
+}

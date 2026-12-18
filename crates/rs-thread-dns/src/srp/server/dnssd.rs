@@ -7,6 +7,7 @@
 //! sans-IO server holds no address list), upstream forwarding and the
 //! discovery proxy (see `RSTHREAD-OPENTHREAD-DIFFERENCES.md`).
 
+use rs_thread_core::Error;
 use rs_thread_core::time::Instant;
 
 use super::{Service, SrpServer, WireName};
@@ -45,6 +46,9 @@ struct Answer<'a, 'b> {
     /// Records go to the answer section.
     answer: bool,
     now: Instant,
+    /// Output length after the last fully written (and counted) record, so an
+    /// overflow mid-record can roll back to a complete-record boundary.
+    last_good: usize,
 }
 
 type W = rs_thread_core::Result<()>;
@@ -60,6 +64,7 @@ impl Answer<'_, '_> {
         } else {
             self.ar += 1;
         }
+        self.last_good = self.w.len();
     }
 
     fn name(&mut self, n: &WireName) -> W {
@@ -236,6 +241,7 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
             Err(_) => return fail(&mut w, &mut hdr, rcode::SERVER_FAILURE),
         }
 
+        let q_end = w.len();
         let mut a = Answer {
             w: &mut w,
             qname: &qname,
@@ -244,12 +250,21 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
             ar: 0,
             answer: true,
             now,
+            last_good: q_end,
         };
         let r = self.resolve(&mut a, &domain);
-        let (an, ar) = (a.an, a.ar);
+        let (an, ar, last_good) = (a.an, a.ar, a.last_good);
         match r {
             Ok(true) => {}
             Ok(false) => hdr.rcode = rcode::NAME_ERROR,
+            Err(Error::NoBufs) => {
+                // The answer did not fit: drop back to the last complete
+                // record and set TC, so the client retries over TCP
+                // (RFC 1035 §4.1.1 / RFC 7766). `an`/`ar` already count only
+                // the records kept.
+                w.truncate(last_good);
+                hdr.tc = true;
+            }
             Err(_) => return fail(&mut w, &mut hdr, rcode::SERVER_FAILURE),
         }
         hdr.an = an;
