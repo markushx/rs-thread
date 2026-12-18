@@ -156,6 +156,8 @@ pub use rs_thread_dns::client::{
 pub use rs_thread_dns::rdata::TxtEntry;
 #[cfg(feature = "srp-server")]
 pub use rs_thread_dns::srp::server as srp_server_types;
+#[cfg(feature = "srp-server")]
+pub use rs_thread_dns::srp::server::ServiceUpdateResult;
 #[cfg(feature = "srp-client")]
 pub use rs_thread_dns::srp::{ItemState, ServiceConfig, ServiceId, SrpError, SrpEvent};
 pub use rs_thread_mac::mac::MacCounters;
@@ -1142,6 +1144,27 @@ mod tests {
         // With auto-enable off, infra changes no longer toggle the server.
         i.srp_server_update_infra_state(true, now);
         assert_eq!(i.srp_server_state(), SrpServerState::Disabled);
+    }
+
+    #[cfg(feature = "srp-server")]
+    #[test]
+    fn srp_server_service_update_handler_flag() {
+        let mut i = instance();
+        let now = Instant::from_secs(10);
+
+        // Off by default; nothing is staged.
+        assert!(!i.srp_server_is_service_update_handler_enabled());
+        assert_eq!(i.srp_server_staged_update_id(), None);
+
+        // Completing with nothing in flight is a safe no-op.
+        i.srp_server_complete_update(0, ServiceUpdateResult::Accepted, now);
+        assert_eq!(i.srp_server_staged_update_id(), None);
+
+        // Register / unregister the handler.
+        i.srp_server_set_service_update_handler_enabled(true);
+        assert!(i.srp_server_is_service_update_handler_enabled());
+        i.srp_server_set_service_update_handler_enabled(false);
+        assert!(!i.srp_server_is_service_update_handler_enabled());
     }
 
     /// The MLE's CSL requests reach the MAC and an SSED frame carries the

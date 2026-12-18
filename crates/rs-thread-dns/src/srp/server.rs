@@ -831,6 +831,26 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
         self.staged.as_ref().map(|s| s.id)
     }
 
+    /// The host name of the staged update, so an external advertiser can
+    /// publish it before it is committed. `None` if nothing is staged.
+    pub fn staged_host_name(&self) -> Option<&WireName> {
+        self.staged.as_ref().and_then(|s| s.pend.name.as_ref())
+    }
+
+    /// The host addresses of the staged update (empty if nothing is staged).
+    pub fn staged_addresses(&self) -> &[Ipv6Addr] {
+        self.staged
+            .as_ref()
+            .map_or(&[][..], |s| s.pend.addrs.as_slice())
+    }
+
+    /// The services of the staged update, for an external advertiser.
+    pub fn staged_services(&self) -> impl Iterator<Item = &Service> {
+        self.staged
+            .iter()
+            .flat_map(|s| s.pend.services.iter().map(|ps| &ps.svc))
+    }
+
     /// Commit or reject the update staged under `id` and build its response —
     /// OT `HandleServiceUpdateResult` + `CommitSrpUpdate`. `None` if `id` is
     /// not the staged update (already completed, or timed out and cleared).
