@@ -11,7 +11,8 @@ use rs_thread_core::settings::SettingsKey;
 use rs_thread_core::time::{Duration, Instant};
 use rs_thread_core::{Error, Result};
 use rs_thread_dns::srp::server::{
-    ANYCAST_PORT, LeaseConfig, SrpServer, TtlConfig, UDP_PORT_MAX, UDP_PORT_MIN,
+    ANYCAST_PORT, LeaseConfig, ResponseCounters, ServiceUpdateResult, SrpServer, StageOutcome,
+    TtlConfig, UDP_PORT_MAX, UDP_PORT_MIN,
 };
 use rs_thread_mesh::netdata::local::ServiceConfig;
 use rs_thread_mesh::netdata::publisher::{DnsSrpService, PublisherEvent};
@@ -34,6 +35,11 @@ const DISCOVERY_PROXY_TIMEOUT: Duration = Duration::from_secs(5);
 /// DNS `RCODE` for a name that does not exist (`NXDOMAIN` / `NAME_ERROR`).
 const RCODE_NAME_ERROR: u8 = 3;
 
+/// How long a staged update waits for the external advertiser's verdict
+/// before it is rejected (OT `OPENTHREAD_CONFIG_SRP_SERVER_SERVICE_UPDATE_TIMEOUT`,
+/// a build-time constant we do not mirror exactly). A timeout is a rejection.
+const SERVICE_UPDATE_TIMEOUT: Duration = Duration::from_secs(5);
+
 use crate::{Instance, InstanceCrypto, MAX_UDP_PAYLOAD};
 
 /// The `RCODE` (low nibble of the flags' second byte) of a DNS message.
@@ -49,6 +55,17 @@ struct PendingQuery {
     id: u32,
     buf: [u8; MAX_FWD_QUERY],
     len: usize,
+    sock: SocketHandle,
+    peer: SocketAddrV6,
+    local: SocketAddrV6,
+    deadline: Instant,
+}
+
+/// Where to send the response for an update staged with a service update
+/// handler, and when it must be answered by.
+#[derive(Debug)]
+struct PendingReply {
+    id: u32,
     sock: SocketHandle,
     peer: SocketAddrV6,
     local: SocketAddrV6,
@@ -112,6 +129,17 @@ pub(crate) struct SrpServerCtx {
     pending_query: Option<PendingQuery>,
     /// Id for the next forwarded query.
     next_query_id: u32,
+    /// Auto-enable mode: the server follows the border-routing infra state
+    /// (OT `otSrpServerSetAutoEnableMode`).
+    auto_enable: bool,
+    /// Last border-routing infra state reported while in auto-enable mode.
+    infra_running: bool,
+    /// A service update handler is registered: add/update messages are held
+    /// for an external advertiser instead of committed at once (OT
+    /// `otSrpServerSetServiceUpdateHandler`).
+    handler_enabled: bool,
+    /// The response context for the update currently staged, if any.
+    pending: Option<PendingReply>,
 }
 
 impl SrpServerCtx {
@@ -128,19 +156,20 @@ impl SrpServerCtx {
             discovery_proxy: false,
             pending_query: None,
             next_query_id: 0,
+            auto_enable: false,
+            infra_running: false,
+            handler_enabled: false,
+            pending: None,
         }
     }
 
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
-        if self.state != SrpServerState::Running {
-            return None;
-        }
-        let lease = self.store.next_deadline();
-        let pending = self.pending_query.as_ref().map(|p| p.deadline);
-        match (lease, pending) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        let lease = (self.state == SrpServerState::Running)
+            .then(|| self.store.next_deadline())
+            .flatten();
+        let query = self.pending_query.as_ref().map(|p| p.deadline);
+        let reply = self.pending.as_ref().map(|p| p.deadline);
+        [lease, query, reply].into_iter().flatten().min()
     }
 }
 
@@ -197,6 +226,37 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         self.core.now = now;
         self.poll(now);
         true
+    }
+
+    /// The SRP update response counters, by DNS response code (OT
+    /// `otSrpServerGetResponseCounters`).
+    pub fn srp_server_response_counters(&self) -> ResponseCounters {
+        self.dnssrp.srpd.store.response_counters()
+    }
+
+    /// Register or unregister the SRP service update handler (OT
+    /// `otSrpServerSetServiceUpdateHandler`). While registered, a valid
+    /// add/update message is validated and held instead of committed at once,
+    /// so an external advertiser can publish it first. The caller watches
+    /// [`Self::srp_server_staged_update_id`], advertises the staged update —
+    /// its contents are reachable through [`Self::srp_server_store`]'s
+    /// `staged_host_name` / `staged_addresses` / `staged_services` — and
+    /// reports the result with [`Self::srp_server_complete_update`]; if it
+    /// never does, the update is rejected after a timeout. Unregistering does
+    /// not disturb an update already in flight.
+    pub fn srp_server_set_service_update_handler_enabled(&mut self, enabled: bool) {
+        self.dnssrp.srpd.handler_enabled = enabled;
+    }
+
+    /// Whether an SRP service update handler is registered.
+    pub fn srp_server_is_service_update_handler_enabled(&self) -> bool {
+        self.dnssrp.srpd.handler_enabled
+    }
+
+    /// The id of the update currently held for the service update handler, if
+    /// any (OT's outstanding update; here a single slot).
+    pub fn srp_server_staged_update_id(&self) -> Option<u32> {
+        self.dnssrp.srpd.store.staged_update_id()
     }
 
     /// The port the server listens on (or will, once running); 0 before one
@@ -265,8 +325,10 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         }
     }
 
-    /// Enable or disable the server (OT `otSrpServerSetEnabled`).
+    /// Enable or disable the server (OT `otSrpServerSetEnabled`). A direct
+    /// call turns off auto-enable mode, matching OpenThread.
     pub fn srp_server_set_enabled(&mut self, enabled: bool, now: Instant) {
+        self.dnssrp.srpd.auto_enable = false;
         if enabled {
             self.srp_server_enable(now);
         } else {
@@ -276,10 +338,63 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         self.poll(now);
     }
 
+    /// Whether auto-enable mode is on (OT `otSrpServerIsAutoEnableMode`).
+    pub fn srp_server_is_auto_enable_mode(&self) -> bool {
+        self.dnssrp.srpd.auto_enable
+    }
+
+    /// Enable or disable auto-enable mode (OT `otSrpServerSetAutoEnableMode`).
+    ///
+    /// In auto-enable mode the server follows the border-routing infra state
+    /// most recently reported through [`Self::srp_server_update_infra_state`]:
+    /// it is enabled while the infra link is running and disabled otherwise.
+    /// Turning the mode on applies the current infra state at once.
+    pub fn srp_server_set_auto_enable_mode(&mut self, enabled: bool, now: Instant) {
+        if self.dnssrp.srpd.auto_enable == enabled {
+            return;
+        }
+        self.dnssrp.srpd.auto_enable = enabled;
+        if enabled {
+            self.srp_server_apply_auto_enable(now);
+        }
+        self.core.now = now;
+        self.poll(now);
+    }
+
+    /// Report the border-routing infra state to the SRP server (OT's
+    /// `RoutingManager` → `Server::HandleInfraIfStateChanged`). In auto-enable
+    /// mode the server is enabled when `running` and disabled otherwise; the
+    /// state is remembered for a later [`Self::srp_server_set_auto_enable_mode`]
+    /// call. Has no immediate effect outside auto-enable mode.
+    pub fn srp_server_update_infra_state(&mut self, running: bool, now: Instant) {
+        self.dnssrp.srpd.infra_running = running;
+        if self.dnssrp.srpd.auto_enable {
+            self.srp_server_apply_auto_enable(now);
+            self.core.now = now;
+            self.poll(now);
+        }
+    }
+
+    /// Bring the enabled state in line with the stored infra state (only while
+    /// auto-enable mode is on). Uses the private enable/disable paths so the
+    /// mode flag is left untouched.
+    fn srp_server_apply_auto_enable(&mut self, now: Instant) {
+        let want_running = self.dnssrp.srpd.infra_running;
+        let is_enabled = self.dnssrp.srpd.state != SrpServerState::Disabled;
+        if want_running && !is_enabled {
+            self.srp_server_enable(now);
+        } else if !want_running && is_enabled {
+            self.srp_server_disable(now);
+        }
+    }
+
     fn srp_server_enable(&mut self, now: Instant) {
         if self.dnssrp.srpd.state != SrpServerState::Disabled {
             return;
         }
+        // The DNS-SD SOA/NS server name derives from the device EUI-64.
+        let eui64 = *self.core.ext.as_bytes();
+        self.dnssrp.srpd.store.set_server_eui64(eui64);
         self.dnssrp.srpd.state = SrpServerState::Stopped;
         match self.dnssrp.srpd.mode {
             SrpAddressMode::Unicast => {
@@ -398,6 +513,7 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         d.store.clear();
         d.registered_any = false;
         d.pending_query = None;
+        d.pending = None;
         if let Some(s) = d.sock.take() {
             let _ = self.udp.close(s);
         }
@@ -415,17 +531,22 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         }
     }
 
-    /// Expire leases that are due.
+    /// Expire leases that are due and time out a staged update whose
+    /// advertiser never answered (OT `HandleOutstandingUpdatesTimer`: a
+    /// timeout rejects the update).
     pub(crate) fn service_srp_server(&mut self, now: Instant) -> bool {
-        let mut did = false;
+        let mut worked = false;
+        // A staged update whose advertiser never answered in time: reject it.
+        if let Some(id) = self
+            .dnssrp
+            .srpd
+            .pending
+            .as_ref()
+            .filter(|p| p.deadline <= now)
+            .map(|p| p.id)
         {
-            let d = &mut self.dnssrp.srpd;
-            if d.state == SrpServerState::Running
-                && d.store.next_deadline().is_some_and(|t| t <= now)
-            {
-                d.store.poll(now);
-                did = true;
-            }
+            self.srp_server_finish_staged(id, ServiceUpdateResult::Rejected, now);
+            worked = true;
         }
         // A forwarded query the host did not answer in time: reply with the
         // SRP server's own result (NXDOMAIN).
@@ -437,9 +558,18 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
             .is_some_and(|p| p.deadline <= now)
         {
             self.srp_server_discovery_timeout(now);
-            did = true;
+            worked = true;
         }
-        did
+        {
+            let d = &mut self.dnssrp.srpd;
+            if d.state == SrpServerState::Running
+                && d.store.next_deadline().is_some_and(|t| t <= now)
+            {
+                d.store.poll(now);
+                worked = true;
+            }
+        }
+        worked
     }
 
     /// Answers a timed-out forwarded query locally and clears the slot.
@@ -508,7 +638,10 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         true
     }
 
-    /// Process one SRP message and send the response.
+    /// Process one SRP message and send the response. With a service update
+    /// handler registered, a valid add/update is staged (held) for the
+    /// external advertiser instead of answered now; the reply follows from
+    /// [`Self::srp_server_complete_update`] or the timeout.
     pub(crate) fn srp_server_handle(
         &mut self,
         now: Instant,
@@ -518,14 +651,89 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         msg: &[u8],
     ) {
         let mut out = [0u8; MAX_UDP_PAYLOAD];
-        let d = &mut self.dnssrp.srpd;
-        let Some(r) = d
+        if self.dnssrp.srpd.handler_enabled {
+            match self
+                .dnssrp
+                .srpd
+                .store
+                .stage_update(now, msg, &self.core.crypto, &mut out)
+            {
+                StageOutcome::Staged(id) => {
+                    self.dnssrp.srpd.pending = Some(PendingReply {
+                        id,
+                        sock,
+                        peer,
+                        local,
+                        deadline: now + SERVICE_UPDATE_TIMEOUT,
+                    });
+                }
+                StageOutcome::Reply(r) => {
+                    self.srp_server_send(now, sock, peer, local, &out[..r.len]);
+                }
+                StageOutcome::Ignored => {}
+            }
+            return;
+        }
+        let Some(r) = self
+            .dnssrp
+            .srpd
             .store
             .handle_message(now, msg, &self.core.crypto, &mut out)
         else {
             return;
         };
-        if r.committed && !d.registered_any {
+        self.srp_server_persist_port_once(r.committed);
+        self.srp_server_send(now, sock, peer, local, &out[..r.len]);
+    }
+
+    /// Report the external advertiser's verdict for the update staged under
+    /// `id` (OT `otSrpServerHandleServiceUpdateResult`): commit or reject it,
+    /// then send the response. No effect if `id` is not the update in flight.
+    pub fn srp_server_complete_update(
+        &mut self,
+        id: u32,
+        result: ServiceUpdateResult,
+        now: Instant,
+    ) {
+        if self.srp_server_finish_staged(id, result, now) {
+            self.core.now = now;
+            self.poll(now);
+        }
+    }
+
+    /// Commit or reject the staged update and send its response, without
+    /// polling. Returns whether `id` matched the update in flight.
+    fn srp_server_finish_staged(
+        &mut self,
+        id: u32,
+        result: ServiceUpdateResult,
+        now: Instant,
+    ) -> bool {
+        let Some(p) = self.dnssrp.srpd.pending.take() else {
+            return false;
+        };
+        if p.id != id {
+            self.dnssrp.srpd.pending = Some(p);
+            return false;
+        }
+        let mut out = [0u8; MAX_UDP_PAYLOAD];
+        if let Some(r) = self
+            .dnssrp
+            .srpd
+            .store
+            .complete_update(id, result, now, &mut out)
+        {
+            self.srp_server_persist_port_once(r.committed);
+            self.srp_server_send(now, p.sock, p.peer, p.local, &out[..r.len]);
+        }
+        true
+    }
+
+    /// Persist the server port the first time an update commits in a run (OT
+    /// saves the port on the first committed update).
+    fn srp_server_persist_port_once(&mut self, committed: bool) {
+        let d = &mut self.dnssrp.srpd;
+        if committed && !d.registered_any {
             d.registered_any = true;
             if matches!(
                 d.mode,
@@ -535,7 +743,6 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
                 let _ = self.core.settings.set(SettingsKey::SrpServerInfo, &port);
             }
         }
-        self.srp_server_send(now, sock, peer, local, &out[..r.len]);
     }
 
     fn srp_server_send(
