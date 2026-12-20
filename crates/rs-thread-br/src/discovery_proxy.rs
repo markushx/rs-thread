@@ -17,21 +17,19 @@
 //!
 //! # Scope
 //!
-//! The engine answers service browse (`PTR` on `_app._proto.<domain>`) and
-//! instance resolve (`SRV` / `TXT` / `ANY` on
-//! `<instance>._app._proto.<domain>`), returning the companion `SRV` / `TXT` /
-//! `AAAA` records in the additional section so a client can connect without a
-//! follow-up. A bare host `AAAA` query (`<host>.<domain>`, which carries no
-//! service type to browse) is not answered yet — it needs mDNS hostname
-//! resolution and is left for a follow-up. Wiring the instance's unanswered
-//! queries through to this engine is done separately.
+//! The engine answers service browse (`PTR` on `_app._proto.<domain>`),
+//! instance resolve (`SRV` / `TXT` / `ANY` on `<instance>._app._proto.<domain>`,
+//! with the companion `SRV` / `TXT` / `AAAA` records in the additional section
+//! so a client can connect without a follow-up) and host address resolution
+//! (`AAAA` on a non-service `<host>.<domain>`, resolved over mDNS). Wiring the
+//! instance's unanswered queries through to this engine is done separately.
 
 use std::io;
-use std::net::Ipv6Addr;
+use std::net::{IpAddr, Ipv6Addr};
 
 use hickory_proto::op::{Message, MessageType, OpCode, Query, ResponseCode};
 use hickory_proto::rr::{Name, RData, Record, RecordType, rdata};
-use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
+use mdns_sd::{HostnameResolutionEvent, ResolvedService, ServiceDaemon, ServiceEvent};
 use tokio::time::{Duration, Instant};
 
 /// TTL (seconds) on the records the proxy returns. mDNS data is ephemeral, so
@@ -101,10 +99,51 @@ impl DiscoveryProxy {
             return empty_response(id, Some(question), ResponseCode::NXDomain);
         };
 
-        let ty_local = format!("{}.local.", target.service_type());
-        let resolved = self.browse(&ty_local).await?;
-        let found: Vec<Found> = resolved.iter().filter_map(Found::from_resolved).collect();
-        build_response(id, question, &self.domain, &found, &target)
+        match &target {
+            Target::Browse { ty } | Target::Instance { ty, .. } => {
+                let ty_local = format!("{ty}.local.");
+                let resolved = self.browse(&ty_local).await?;
+                let found: Vec<Found> = resolved.iter().filter_map(Found::from_resolved).collect();
+                build_response(id, question, &self.domain, &found, &target)
+            }
+            Target::HostAddr { host } => {
+                let host_local = format!("{host}.local.");
+                let addrs = self.resolve_host(&host_local).await?;
+                build_host_response(id, question, &self.domain, host, &addrs)
+            }
+        }
+    }
+
+    /// Resolves `host_local` (e.g. `"printer.local."`) to its IPv6 addresses
+    /// on the backbone over mDNS.
+    async fn resolve_host(&self, host_local: &str) -> io::Result<Vec<Ipv6Addr>> {
+        let timeout_ms = u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX);
+        let rx = self
+            .daemon
+            .resolve_hostname(host_local, Some(timeout_ms))
+            .map_err(|e| io::Error::other(format!("mdns-sd resolve {host_local}: {e}")))?;
+
+        let deadline = Instant::now() + self.timeout;
+        let mut addrs = Vec::new();
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, rx.recv_async()).await {
+                Ok(Ok(HostnameResolutionEvent::AddressesFound(_, set))) => {
+                    for a in set {
+                        if let IpAddr::V6(v6) = a.to_ip_addr() {
+                            addrs.push(v6);
+                        }
+                    }
+                }
+                // Done, channel closed, or deadline elapsed.
+                Ok(Ok(HostnameResolutionEvent::SearchTimeout(_))) | Ok(Err(_)) | Err(_) => break,
+                Ok(Ok(_)) => {}
+            }
+        }
+        Ok(addrs)
     }
 
     /// Browses `ty_local` (e.g. `"_ipp._tcp.local."`) on the backbone and
@@ -148,35 +187,33 @@ enum Target {
     /// Resolve one instance: `SRV` / `TXT` / `ANY` on
     /// `<instance>._app._proto.<domain>`.
     Instance { ty: String, instance: String },
+    /// Resolve a host's addresses: `AAAA` on `<host>.<domain>` (a name that is
+    /// not a service type).
+    HostAddr { host: String },
 }
 
 impl Target {
-    fn service_type(&self) -> &str {
-        match self {
-            Target::Browse { ty } | Target::Instance { ty, .. } => ty,
-        }
-    }
-
     /// Parses a query name (lowercase, trailing dot) under `domain` into a
-    /// browse or resolve target, or `None` if it is not a DNS-SD query this
-    /// proxy answers.
+    /// browse, resolve or host-address target, or `None` if it is not a query
+    /// this proxy answers.
     fn parse(qname: &str, qtype: RecordType, domain: &str) -> Option<Target> {
         let rest = qname.strip_suffix(domain)?.strip_suffix('.')?;
         if rest.is_empty() {
             return None;
         }
         let labels: Vec<&str> = rest.split('.').collect();
-        // The service type is the last two labels, `_app._proto`.
         let n = labels.len();
-        if n < 2 {
-            return None;
+        // A service type is the last two labels, `_app._proto`.
+        let is_service = n >= 2
+            && (labels[n - 1] == "_tcp" || labels[n - 1] == "_udp")
+            && labels[n - 2].starts_with('_');
+        if !is_service {
+            // Any other name is a host: answer its AAAA over mDNS.
+            return matches!(qtype, RecordType::AAAA).then(|| Target::HostAddr {
+                host: rest.to_owned(),
+            });
         }
-        let proto = labels[n - 1];
-        let app = labels[n - 2];
-        if (proto != "_tcp" && proto != "_udp") || !app.starts_with('_') {
-            return None;
-        }
-        let ty = format!("{app}.{proto}");
+        let ty = format!("{}.{}", labels[n - 2], labels[n - 1]);
         if n == 2 {
             // Bare service type → browse.
             matches!(qtype, RecordType::PTR | RecordType::ANY).then_some(Target::Browse { ty })
@@ -344,9 +381,38 @@ fn build_response(
                 }
             }
         }
+        // Host-address queries are answered by build_host_response.
+        Target::HostAddr { .. } => {}
     }
 
     if resp.answers.is_empty() && resp.metadata.response_code == ResponseCode::NoError {
+        resp.metadata.response_code = ResponseCode::NXDomain;
+    }
+    resp.to_vec()
+        .map_err(|e| io::Error::other(format!("DNS serialize: {e}")))
+}
+
+/// Builds an `AAAA` response for a host, translating its `.local.` name into
+/// `domain`.
+fn build_host_response(
+    id: u16,
+    question: &Query,
+    domain: &str,
+    host: &str,
+    addrs: &[Ipv6Addr],
+) -> io::Result<Vec<u8>> {
+    let mut resp = Message::new(id, MessageType::Response, OpCode::Query);
+    resp.metadata.authoritative = true;
+    resp.queries.push(question.clone());
+    let host_name = name(&format!("{host}.{domain}"))?;
+    for a in addrs {
+        resp.add_answer(Record::from_rdata(
+            host_name.clone(),
+            DISCOVERY_TTL,
+            RData::AAAA(rdata::AAAA(*a)),
+        ));
+    }
+    if resp.answers.is_empty() {
         resp.metadata.response_code = ResponseCode::NXDomain;
     }
     resp.to_vec()
@@ -407,17 +473,20 @@ mod tests {
                 instance: "office".into()
             })
         );
-        // Not under the domain, bad proto, or a host AAAA → not handled.
+        // A non-service name with AAAA → host address lookup.
+        assert_eq!(
+            Target::parse("printer.default.service.arpa.", RecordType::AAAA, DOMAIN),
+            Some(Target::HostAddr {
+                host: "printer".into()
+            })
+        );
+        // Not under the domain, or a non-service name with a non-AAAA type.
         assert_eq!(
             Target::parse("_ipp._tcp.example.com.", RecordType::PTR, DOMAIN),
             None
         );
         assert_eq!(
-            Target::parse("_ipp._xxx.default.service.arpa.", RecordType::PTR, DOMAIN),
-            None
-        );
-        assert_eq!(
-            Target::parse("printer.default.service.arpa.", RecordType::AAAA, DOMAIN),
+            Target::parse("printer.default.service.arpa.", RecordType::SRV, DOMAIN),
             None
         );
         // Wrong qtype for the shape.
@@ -485,6 +554,26 @@ mod tests {
                 .iter()
                 .any(|r| r.record_type() == RecordType::AAAA)
         );
+    }
+
+    #[test]
+    fn host_addr_response_has_aaaa() {
+        let q = question("printer.default.service.arpa.", RecordType::AAAA);
+        let a: Ipv6Addr = "2001:db8::7".parse().unwrap();
+        let b: Ipv6Addr = "2001:db8::8".parse().unwrap();
+        let bytes = build_host_response(9, &q, DOMAIN, "printer", &[a, b]).unwrap();
+        let msg = Message::from_vec(&bytes).unwrap();
+        assert_eq!(msg.metadata.response_code, ResponseCode::NoError);
+        assert_eq!(msg.answers.len(), 2);
+        for rec in &msg.answers {
+            assert_eq!(rec.record_type(), RecordType::AAAA);
+            assert_eq!(rec.name.to_ascii(), "printer.default.service.arpa.");
+        }
+        // No addresses → NXDOMAIN.
+        let empty = build_host_response(9, &q, DOMAIN, "printer", &[]).unwrap();
+        let msg = Message::from_vec(&empty).unwrap();
+        assert_eq!(msg.metadata.response_code, ResponseCode::NXDomain);
+        assert!(msg.answers.is_empty());
     }
 
     #[test]
