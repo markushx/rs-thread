@@ -167,6 +167,39 @@ fn register_and_response() {
 }
 
 #[test]
+fn response_counters_track_rcodes() {
+    // A fresh server starts at zero.
+    let mut s = Srv::new();
+    assert_eq!(s.response_counters(), ResponseCounters::default());
+
+    // A successful registration bumps `success`.
+    let mut c = Client::new(1, "host-a", &[("inst", "_ipps._tcp")]);
+    let m = c.message();
+    let (r, _) = send(&mut s, t(1), &m);
+    assert_eq!(r.rcode, rcode::SUCCESS);
+    let ctr = s.response_counters();
+    assert_eq!(ctr.success, 1);
+    assert_eq!(
+        ctr,
+        ResponseCounters {
+            success: 1,
+            ..Default::default()
+        }
+    );
+
+    // An update whose zone is not the server's domain is REFUSED.
+    let mut s2 = Srv::new();
+    assert!(s2.set_domain("example.com"));
+    let mut c2 = Client::new(2, "host-b", &[("inst", "_ipps._tcp")]);
+    let m2 = c2.message();
+    let (r2, _) = send(&mut s2, t(1), &m2);
+    assert_eq!(r2.rcode, rcode::REFUSED);
+    let ctr2 = s2.response_counters();
+    assert_eq!(ctr2.refused, 1);
+    assert_eq!(ctr2.success, 0);
+}
+
+#[test]
 fn lease_is_clamped_and_reported() {
     let mut s = Srv::new();
     assert!(s.set_lease_config(LeaseConfig {
@@ -448,4 +481,223 @@ fn dnssd_answers_browse_resolve_and_nxdomain() {
     .unwrap();
     run(&s, &mut dns, &mut ctx);
     assert_eq!(ctx.failed.pop(), Some(crate::client::DnsError::NotFound));
+}
+
+#[test]
+fn dnssd_answers_soa_and_ns() {
+    use crate::wire::{Header, Parser, Writer, class, opcode, rtype};
+
+    // A one-question DNS query (opcode QUERY, no records).
+    fn query(qname: &str, qtype: u16) -> Vec<u8> {
+        let mut buf = [0u8; 256];
+        let mut w = Writer::new(&mut buf).unwrap();
+        let qn = WireName::from_dotted(qname).unwrap();
+        w.write_wire_name(qn.as_bytes(), true).unwrap();
+        w.put_u16(qtype).unwrap();
+        w.put_u16(class::IN).unwrap();
+        w.set_header(&Header {
+            id: 0x2a2a,
+            response: false,
+            opcode: opcode::QUERY,
+            qd: 1,
+            ..Header::default()
+        });
+        let n = w.len();
+        buf[..n].to_vec()
+    }
+
+    let mut s = Srv::new();
+    s.set_server_eui64([0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0]);
+    // One registration; SOA/NS answering is independent of it.
+    let mut c = Client::new(1, "host-a", &[("inst", "_ipps._tcp")]);
+    send(&mut s, t(1), &c.message());
+
+    let ask = |s: &Srv, qname: &str, qtype: u16| -> Vec<u8> {
+        let mut o = [0u8; 512];
+        let n = s.handle_query(t(10), &query(qname, qtype), &mut o).unwrap();
+        o[..n].to_vec()
+    };
+
+    // Apex SOA: one answer, type SOA, TTL 7200, timers per RFC 8766 §6.1.
+    let r = ask(&s, "default.service.arpa", rtype::SOA);
+    let (mut p, h) = Parser::new(&r).unwrap();
+    assert_eq!(h.rcode, rcode::SUCCESS);
+    assert_eq!((h.an, h.ns), (1, 0));
+    p.question().unwrap();
+    let rec = p.record().unwrap();
+    assert_eq!(rec.rtype, rtype::SOA);
+    assert_eq!(rec.ttl, 7200);
+    let tail = &rec.rdata[rec.rdata.len() - 20..];
+    let u32_at = |o: usize| u32::from_be_bytes(tail[o..o + 4].try_into().unwrap());
+    assert_eq!(
+        (u32_at(0), u32_at(4), u32_at(8), u32_at(12), u32_at(16)),
+        (0, 7200, 3600, 86400, 10)
+    );
+
+    // Apex NS: one answer, type NS, target otDNS<ext>.default.service.arpa.
+    let r = ask(&s, "default.service.arpa", rtype::NS);
+    let (mut p, h) = Parser::new(&r).unwrap();
+    assert_eq!((h.an, h.ns), (1, 0));
+    p.question().unwrap();
+    let rec = p.record().unwrap();
+    assert_eq!(rec.rtype, rtype::NS);
+    let want = WireName::from_dotted("otDNS123456789ABCDEF0.default.service.arpa").unwrap();
+    assert!(want.as_name().eq_name(&rec.ptr().unwrap()));
+
+    // Apex ANY: SOA and NS in the answer section.
+    let r = ask(&s, "default.service.arpa", rtype::ANY);
+    let (_, h) = Parser::new(&r).unwrap();
+    assert_eq!((h.an, h.ns), (2, 0));
+
+    // A sub-name SOA question: NODATA with the zone SOA in the authority
+    // section (RFC 2308).
+    let r = ask(&s, "host-a.default.service.arpa", rtype::SOA);
+    let (mut p, h) = Parser::new(&r).unwrap();
+    assert_eq!(h.rcode, rcode::SUCCESS);
+    assert_eq!((h.an, h.ns), (0, 1));
+    p.question().unwrap();
+    assert_eq!(p.record().unwrap().rtype, rtype::SOA);
+
+    // A sub-name AAAA question still resolves from the registrations (no SOA).
+    let r = ask(&s, "host-a.default.service.arpa", rtype::AAAA);
+    let (_, h) = Parser::new(&r).unwrap();
+    assert_eq!((h.an, h.ns), (1, 0));
+}
+
+#[test]
+fn staged_update_commits_or_rejects() {
+    let mut out = [0u8; 512];
+
+    // A valid update, staged then accepted, commits like an immediate one.
+    let mut s = Srv::new();
+    let mut c = Client::new(1, "host-a", &[("inst", "_ipps._tcp")]);
+    let m = c.message();
+    let StageOutcome::Staged(id) = s.stage_update(t(1), &m, &SoftCrypto, &mut out) else {
+        panic!("expected a staged update");
+    };
+    assert_eq!(s.staged_update_id(), Some(id));
+    assert_eq!(s.hosts().count(), 0); // not committed while staged
+    let r = s
+        .complete_update(id, ServiceUpdateResult::Accepted, t(1), &mut out)
+        .unwrap();
+    assert_eq!(r.rcode, rcode::SUCCESS);
+    assert!(r.committed);
+    assert_eq!(s.hosts().count(), 1);
+    assert_eq!(s.staged_update_id(), None);
+    c.deliver(&out[..r.len]);
+    assert_eq!(c.c.state(), ClientState::Updated);
+
+    // A rejected verdict does not commit and answers REFUSED.
+    let mut s = Srv::new();
+    let mut c = Client::new(2, "host-b", &[("inst", "_ipps._tcp")]);
+    let m = c.message();
+    let StageOutcome::Staged(id) = s.stage_update(t(1), &m, &SoftCrypto, &mut out) else {
+        panic!("expected a staged update");
+    };
+    let r = s
+        .complete_update(id, ServiceUpdateResult::Rejected, t(1), &mut out)
+        .unwrap();
+    assert_eq!(r.rcode, rcode::REFUSED);
+    assert!(!r.committed);
+    assert_eq!(s.hosts().count(), 0);
+
+    // A duplicate verdict answers NAME_EXISTS, no commit.
+    let mut s = Srv::new();
+    let mut c = Client::new(3, "host-c", &[("inst", "_ipps._tcp")]);
+    let m = c.message();
+    let StageOutcome::Staged(id) = s.stage_update(t(1), &m, &SoftCrypto, &mut out) else {
+        panic!("expected a staged update");
+    };
+    let r = s
+        .complete_update(id, ServiceUpdateResult::Duplicate, t(1), &mut out)
+        .unwrap();
+    assert_eq!(r.rcode, rcode::NAME_EXISTS);
+    assert_eq!(s.hosts().count(), 0);
+
+    // An invalid update (wrong zone) is answered at once, never staged.
+    let mut s = Srv::new();
+    assert!(s.set_domain("example.com"));
+    let mut c = Client::new(4, "host-d", &[("inst", "_ipps._tcp")]);
+    let m = c.message();
+    match s.stage_update(t(1), &m, &SoftCrypto, &mut out) {
+        StageOutcome::Reply(r) => assert_eq!(r.rcode, rcode::REFUSED),
+        o => panic!("expected an immediate reply, got {o:?}"),
+    }
+    assert_eq!(s.staged_update_id(), None);
+
+    // A second update while one is staged is refused (single slot); an
+    // unknown completion id is ignored and leaves the staged update in place.
+    let mut s = Srv::new();
+    let mut c1 = Client::new(5, "host-e", &[("inst", "_ipps._tcp")]);
+    let m1 = c1.message();
+    let StageOutcome::Staged(id1) = s.stage_update(t(1), &m1, &SoftCrypto, &mut out) else {
+        panic!("expected a staged update");
+    };
+    let mut c2 = Client::new(6, "host-f", &[("inst2", "_ipps._tcp")]);
+    let m2 = c2.message();
+    match s.stage_update(t(1), &m2, &SoftCrypto, &mut out) {
+        StageOutcome::Reply(r) => assert_eq!(r.rcode, rcode::SERVER_FAILURE),
+        o => panic!("expected SERVFAIL, got {o:?}"),
+    }
+    assert!(
+        s.complete_update(
+            id1.wrapping_add(7),
+            ServiceUpdateResult::Accepted,
+            t(1),
+            &mut out
+        )
+        .is_none()
+    );
+    assert_eq!(s.staged_update_id(), Some(id1));
+}
+
+#[test]
+fn dnssd_truncates_oversized_response() {
+    use crate::wire::{Header, Parser, Writer, class, opcode};
+
+    fn query(qname: &str, qtype: u16) -> Vec<u8> {
+        let mut buf = [0u8; 256];
+        let mut w = Writer::new(&mut buf).unwrap();
+        let qn = WireName::from_dotted(qname).unwrap();
+        w.write_wire_name(qn.as_bytes(), true).unwrap();
+        w.put_u16(qtype).unwrap();
+        w.put_u16(class::IN).unwrap();
+        w.set_header(&Header {
+            id: 0x55,
+            response: false,
+            opcode: opcode::QUERY,
+            qd: 1,
+            ..Header::default()
+        });
+        let n = w.len();
+        buf[..n].to_vec()
+    }
+
+    let mut s = Srv::new();
+    let mut a = Client::new(1, "h1", &[("ins1", "_a._tcp")]);
+    send(&mut s, t(1), &a.message());
+    let mut b = Client::new(2, "h2", &[("ins2", "_a._tcp")]);
+    send(&mut s, t(1), &b.message());
+    let q = query("_A._tcp.default.service.arpa", rtype::PTR);
+
+    // A buffer that fits the header + question but not a full record: the
+    // response is truncated with TC set (not SERVFAIL) and parses cleanly,
+    // with every counted record complete.
+    let mut small = [0u8; 50];
+    let n = s.handle_query(t(10), &q, &mut small).unwrap();
+    let (mut p, h) = Parser::new(&small[..n]).unwrap();
+    assert!(h.tc);
+    assert_eq!(h.rcode, rcode::SUCCESS);
+    p.question().unwrap();
+    for _ in 0..h.an {
+        p.record().unwrap();
+    }
+
+    // A large buffer fits the whole browse answer: no truncation.
+    let mut big = [0u8; 1232];
+    let n = s.handle_query(t(10), &q, &mut big).unwrap();
+    let (_, h) = Parser::new(&big[..n]).unwrap();
+    assert!(!h.tc);
+    assert_eq!(h.rcode, rcode::SUCCESS);
+    assert!(h.an >= 2);
 }
