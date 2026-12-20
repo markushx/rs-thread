@@ -1247,4 +1247,21 @@ mod tests {
             0
         );
     }
+
+    #[cfg(feature = "srp-server")]
+    #[test]
+    fn srp_server_discovery_proxy_toggle_and_pending() {
+        let mut i = instance();
+        // Off by default; nothing is staged.
+        assert!(!i.srp_server_is_discovery_proxy_enabled());
+        assert!(i.srp_server_pending_query().is_none());
+        // Completing a query that was never staged is a no-op.
+        assert!(!i.srp_server_complete_query(0, &[], Instant::from_secs(1)));
+        // Enabling and disabling flips the flag; still nothing staged.
+        i.srp_server_set_discovery_proxy_enabled(true);
+        assert!(i.srp_server_is_discovery_proxy_enabled());
+        assert!(i.srp_server_pending_query().is_none());
+        i.srp_server_set_discovery_proxy_enabled(false);
+        assert!(!i.srp_server_is_discovery_proxy_enabled());
+    }
 }
