@@ -1,10 +1,13 @@
 //! DNS-SD answers from the SRP registrations (OT `Dns::ServiceDiscovery::Server`
 //! with `ResolveBySrp`): PTR (browse, subtypes), SRV, TXT, AAAA and KEY
-//! queries for names below `default.service.arpa.`.
+//! queries for names below `default.service.arpa.`, plus SOA / NS for the
+//! domain (OT `Response::ResolveSoaOrNsQuery`).
 //!
-//! Not implemented: SOA / NS queries, upstream forwarding and the discovery
-//! proxy (see `RSTHREAD-OPENTHREAD-DIFFERENCES.md`).
+//! Not implemented: the server-name AAAA sub-case of SOA/NS resolution (the
+//! sans-IO server holds no address list), upstream forwarding and the
+//! discovery proxy (see `RSTHREAD-OPENTHREAD-DIFFERENCES.md`).
 
+use rs_thread_core::Error;
 use rs_thread_core::time::Instant;
 
 use super::{Service, SrpServer, WireName};
@@ -12,6 +15,16 @@ use crate::wire::{Header, Parser, Writer, class, opcode, rcode, rtype};
 
 /// The only domain the DNS-SD server answers for (OT `kDefaultDomainName`).
 const DOMAIN: &str = "default.service.arpa";
+
+/// SOA and NS record TTL (OT `kSoaTtl` / `kNsTtl`).
+const SOA_NS_TTL: u32 = 7200;
+/// SOA RDATA timers, recommended by RFC 8766 §6.1 (OT `kSoa*`): serial,
+/// refresh, retry, expire, minimum.
+const SOA_SERIAL: u32 = 0;
+const SOA_REFRESH: u32 = 7200;
+const SOA_RETRY: u32 = 3600;
+const SOA_EXPIRE: u32 = 86400;
+const SOA_MINIMUM: u32 = 10;
 
 struct Qs {
     t1: u16,
@@ -33,6 +46,9 @@ struct Answer<'a, 'b> {
     /// Records go to the answer section.
     answer: bool,
     now: Instant,
+    /// Output length after the last fully written (and counted) record, so an
+    /// overflow mid-record can roll back to a complete-record boundary.
+    last_good: usize,
 }
 
 type W = rs_thread_core::Result<()>;
@@ -48,6 +64,7 @@ impl Answer<'_, '_> {
         } else {
             self.ar += 1;
         }
+        self.last_good = self.w.len();
     }
 
     fn name(&mut self, n: &WireName) -> W {
@@ -211,6 +228,20 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
             return Some(w.len());
         }
 
+        // SOA / NS (OT `Response::ResolveSoaOrNsQuery`), tried before the SRP
+        // resolver; a non-empty result ends the query.
+        match self.resolve_soa_ns(&mut w, &qname, &domain, &qs) {
+            Ok(Some((an, ns))) => {
+                hdr.an = an;
+                hdr.ns = ns;
+                w.set_header(&hdr);
+                return Some(w.len());
+            }
+            Ok(None) => {}
+            Err(_) => return fail(&mut w, &mut hdr, rcode::SERVER_FAILURE),
+        }
+
+        let q_end = w.len();
         let mut a = Answer {
             w: &mut w,
             qname: &qname,
@@ -219,12 +250,21 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
             ar: 0,
             answer: true,
             now,
+            last_good: q_end,
         };
         let r = self.resolve(&mut a, &domain);
-        let (an, ar) = (a.an, a.ar);
+        let (an, ar, last_good) = (a.an, a.ar, a.last_good);
         match r {
             Ok(true) => {}
             Ok(false) => hdr.rcode = rcode::NAME_ERROR,
+            Err(Error::NoBufs) => {
+                // The answer did not fit: drop back to the last complete
+                // record and set TC, so the client retries over TCP
+                // (RFC 1035 §4.1.1 / RFC 7766). `an`/`ar` already count only
+                // the records kept.
+                w.truncate(last_good);
+                hdr.tc = true;
+            }
             Err(_) => return fail(&mut w, &mut hdr, rcode::SERVER_FAILURE),
         }
         hdr.an = an;
@@ -286,4 +326,76 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
         }
         Ok(true)
     }
+
+    /// OT `Response::ResolveSoaOrNsQuery`: answer SOA / NS for the domain,
+    /// tried before the SRP resolver. `Ok(None)` means nothing applied (fall
+    /// through); `Ok(Some((answers, authorities)))` carries the record counts.
+    ///
+    /// The server-name AAAA sub-case (OT appends the server's own addresses
+    /// for an AAAA/ANY query on `otDNS…`) is not implemented: the sans-IO
+    /// server has no address list.
+    fn resolve_soa_ns(
+        &self,
+        w: &mut Writer<'_>,
+        qname: &WireName,
+        domain: &WireName,
+        qs: &Qs,
+    ) -> rs_thread_core::Result<Option<(u16, u16)>> {
+        let server = self.soa_server_name(domain);
+        let rname =
+            WireName::from_label_and(b"postmaster", domain).unwrap_or_else(|| domain.clone());
+        let (mut an, mut ns) = (0u16, 0u16);
+        if qname.eq_name(domain) {
+            // Apex: SOA and/or NS go to the answer section.
+            if qs.is_for(rtype::SOA) || qs.is_for(rtype::ANY) {
+                write_soa(w, domain, &server, &rname)?;
+                an += 1;
+            }
+            if qs.is_for(rtype::NS) || qs.is_for(rtype::ANY) {
+                write_ns(w, domain, &server)?;
+                an += 1;
+            }
+        } else if qs.is_for(rtype::SOA) || qs.is_for(rtype::NS) {
+            // A sub-name SOA/NS question: NODATA with the zone SOA in the
+            // authority section (RFC 2308 negative caching).
+            write_soa(w, domain, &server, &rname)?;
+            ns += 1;
+        }
+        Ok((an != 0 || ns != 0).then_some((an, ns)))
+    }
+
+    /// The DNS-SD server name `otDNS<ext-addr>.<domain>` (OT
+    /// `Server::ConstructSoaServerName`), used as the SOA MNAME and NS target.
+    fn soa_server_name(&self, domain: &WireName) -> WireName {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        let mut label = [0u8; 21];
+        label[..5].copy_from_slice(b"otDNS");
+        for (i, b) in self.server_eui64.iter().enumerate() {
+            label[5 + i * 2] = HEX[usize::from(b >> 4)];
+            label[6 + i * 2] = HEX[usize::from(b & 0x0f)];
+        }
+        WireName::from_label_and(&label, domain).unwrap_or_else(|| domain.clone())
+    }
+}
+
+/// An SOA record owned by `owner`, with MNAME `mname` and RNAME `rname`.
+fn write_soa(w: &mut Writer<'_>, owner: &WireName, mname: &WireName, rname: &WireName) -> W {
+    w.write_wire_name(owner.as_bytes(), true)?;
+    let m = w.begin_record(rtype::SOA, class::IN, SOA_NS_TTL)?;
+    w.write_wire_name(mname.as_bytes(), true)?;
+    w.write_wire_name(rname.as_bytes(), true)?;
+    w.put_u32(SOA_SERIAL)?;
+    w.put_u32(SOA_REFRESH)?;
+    w.put_u32(SOA_RETRY)?;
+    w.put_u32(SOA_EXPIRE)?;
+    w.put_u32(SOA_MINIMUM)?;
+    w.end_record(m)
+}
+
+/// An NS record owned by `owner`, pointing at `nsdname`.
+fn write_ns(w: &mut Writer<'_>, owner: &WireName, nsdname: &WireName) -> W {
+    w.write_wire_name(owner.as_bytes(), true)?;
+    let m = w.begin_record(rtype::NS, class::IN, SOA_NS_TTL)?;
+    w.write_wire_name(nsdname.as_bytes(), true)?;
+    w.end_record(m)
 }

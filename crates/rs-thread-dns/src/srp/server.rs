@@ -449,8 +449,72 @@ pub struct Reply {
     pub rcode: u8,
 }
 
+/// Counts of the SRP update responses the server has sent, by DNS response
+/// code — mirroring OpenThread `otSrpServerResponseCounters`
+/// (`otSrpServerGetResponseCounters`). Only responses to SRP UPDATE messages
+/// are counted; DNS-SD query responses are separate.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct ResponseCounters {
+    /// `NOERROR` (0) — successful updates.
+    pub success: u32,
+    /// `SERVFAIL` (2).
+    pub server_failure: u32,
+    /// `FORMERR` (1).
+    pub format_error: u32,
+    /// `YXDOMAIN` (6) — an SRP name conflict.
+    pub name_exists: u32,
+    /// `REFUSED` (5).
+    pub refused: u32,
+    /// Any other response code.
+    pub other: u32,
+}
+
+/// The outcome of [`SrpServer::stage_update`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageOutcome {
+    /// An immediate response is in the output buffer: the update was invalid,
+    /// or the single stage slot was busy (SERVFAIL).
+    Reply(Reply),
+    /// The update was validated and is held under this id; advertise it, then
+    /// call [`SrpServer::complete_update`] with the id.
+    Staged(u32),
+    /// The message was not an SRP UPDATE; nothing was written.
+    Ignored,
+}
+
+/// An external advertiser's verdict on a staged update — OT's
+/// `otSrpServerHandleServiceUpdateResult` error, mapped to a DNS response code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum ServiceUpdateResult {
+    /// Commit the update and answer SUCCESS.
+    Accepted,
+    /// A name conflict at the advertiser (OT `kErrorDuplicated`): NAME_EXISTS.
+    Duplicate,
+    /// The advertiser failed, or the wait timed out (OT `kErrorResponseTimeout`
+    /// and others): REFUSED.
+    Rejected,
+}
+
+impl ResponseCounters {
+    /// Records one response with code `rcode` (saturating).
+    fn record(&mut self, rcode: u8) {
+        let slot = match rcode {
+            rcode::SUCCESS => &mut self.success,
+            rcode::SERVER_FAILURE => &mut self.server_failure,
+            rcode::FORMAT_ERROR => &mut self.format_error,
+            rcode::NAME_EXISTS => &mut self.name_exists,
+            rcode::REFUSED => &mut self.refused,
+            _ => &mut self.other,
+        };
+        *slot = slot.saturating_add(1);
+    }
+}
+
 // ------------------------------------------------------------ the server
 
+#[derive(Debug)]
 struct PService {
     svc: Service,
     delete_all: bool,
@@ -458,6 +522,7 @@ struct PService {
     txt: bool,
 }
 
+#[derive(Debug)]
 struct Pending<const U: usize> {
     name: Option<WireName>,
     key: Option<[u8; PUBLIC_KEY_LEN]>,
@@ -505,6 +570,25 @@ pub struct SrpServer<const H: usize, const S: usize, const U: usize> {
     lease: LeaseConfig,
     domain: WireName,
     next_id: u16,
+    counters: ResponseCounters,
+    /// EUI-64 of the device, for the DNS-SD SOA/NS server name
+    /// `otDNS<ext-addr>.<domain>` (OT `Server::mSoaServerName`).
+    server_eui64: [u8; 8],
+    /// An update validated but not yet committed, held for an external
+    /// advertiser (OT `mOutstandingUpdates`); one slot at a time.
+    staged: Option<StagedUpdate<U>>,
+    /// Next service-update id to hand out (OT `mServiceUpdateId`).
+    next_update_id: u32,
+}
+
+/// An SRP update that has been validated and is held for an external
+/// advertiser's verdict (see [`SrpServer::stage_update`]).
+#[derive(Debug)]
+struct StagedUpdate<const U: usize> {
+    id: u32,
+    /// DNS id of the request, for the eventual response.
+    msg_id: u16,
+    pend: Pending<U>,
 }
 
 impl<const H: usize, const S: usize, const U: usize> Default for SrpServer<H, S, U> {
@@ -523,7 +607,22 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
             lease: LeaseConfig::default(),
             domain: WireName::from_dotted(DEFAULT_DOMAIN).unwrap_or_else(WireName::new_root),
             next_id: 0,
+            counters: ResponseCounters::default(),
+            server_eui64: [0u8; 8],
+            staged: None,
+            next_update_id: 0,
         }
+    }
+
+    /// The SRP update response counters (OT `otSrpServerGetResponseCounters`).
+    pub const fn response_counters(&self) -> ResponseCounters {
+        self.counters
+    }
+
+    /// Set the device EUI-64 used to build the DNS-SD SOA/NS server name
+    /// `otDNS<ext-addr>.<domain>` (OT `Server::ConstructSoaServerName`).
+    pub fn set_server_eui64(&mut self, eui64: [u8; 8]) {
+        self.server_eui64 = eui64;
     }
 
     /// The TTL limits.
@@ -605,6 +704,7 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
     pub fn clear(&mut self) {
         self.hosts.clear();
         self.services.clear();
+        self.staged = None;
     }
 
     fn host_idx(&self, name: &WireName) -> Option<usize> {
@@ -633,9 +733,15 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
             return None;
         }
         let r = self.process(now, msg, crypto);
+        self.write_reply(h.id, r, out)
+    }
+
+    /// Build the UPDATE response for the processing result `r` (DNS id
+    /// `msg_id`), recording the response code in the counters.
+    fn write_reply(&mut self, msg_id: u16, r: R<Done>, out: &mut [u8]) -> Option<Reply> {
         let mut w = Writer::new(out).ok()?;
         let mut hdr = crate::wire::Header {
-            id: h.id,
+            id: msg_id,
             response: true,
             opcode: opcode::UPDATE,
             ..crate::wire::Header::default()
@@ -667,11 +773,107 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
         };
         hdr.rcode = rc;
         w.set_header(&hdr);
+        self.counters.record(rc);
         Some(Reply {
             len: w.len(),
             committed,
             rcode: rc,
         })
+    }
+
+    /// Validate an SRP UPDATE and, when valid, stage it for an external
+    /// advertiser instead of committing at once — OT's service-update-handler
+    /// path (`InformUpdateHandlerOrCommit`). Invalid updates get an immediate
+    /// error response; a second update while one is staged is refused with
+    /// SERVFAIL (OT queues many, this holds one). The caller advertises the
+    /// staged update, then calls [`Self::complete_update`] with the id.
+    pub fn stage_update<C: CryptoBackend + EcdsaP256>(
+        &mut self,
+        now: Instant,
+        msg: &[u8],
+        crypto: &C,
+        out: &mut [u8],
+    ) -> StageOutcome {
+        let Ok((_, h)) = Parser::new(msg) else {
+            return StageOutcome::Ignored;
+        };
+        if h.response || h.opcode != opcode::UPDATE {
+            return StageOutcome::Ignored;
+        }
+        if self.staged.is_some() {
+            return match self.write_reply(h.id, Err(SERVFAIL), out) {
+                Some(r) => StageOutcome::Reply(r),
+                None => StageOutcome::Ignored,
+            };
+        }
+        match self.validate(now, msg, crypto) {
+            Ok(pend) => {
+                let id = self.next_update_id;
+                self.next_update_id = self.next_update_id.wrapping_add(1);
+                self.staged = Some(StagedUpdate {
+                    id,
+                    msg_id: h.id,
+                    pend,
+                });
+                StageOutcome::Staged(id)
+            }
+            Err(rc) => match self.write_reply(h.id, Err(rc), out) {
+                Some(r) => StageOutcome::Reply(r),
+                None => StageOutcome::Ignored,
+            },
+        }
+    }
+
+    /// The id of the update currently staged, if any. The caller uses it to
+    /// drive the advertiser timeout (OT walks `mOutstandingUpdates`; this is a
+    /// single slot).
+    pub fn staged_update_id(&self) -> Option<u32> {
+        self.staged.as_ref().map(|s| s.id)
+    }
+
+    /// The host name of the staged update, so an external advertiser can
+    /// publish it before it is committed. `None` if nothing is staged.
+    pub fn staged_host_name(&self) -> Option<&WireName> {
+        self.staged.as_ref().and_then(|s| s.pend.name.as_ref())
+    }
+
+    /// The host addresses of the staged update (empty if nothing is staged).
+    pub fn staged_addresses(&self) -> &[Ipv6Addr] {
+        self.staged
+            .as_ref()
+            .map_or(&[][..], |s| s.pend.addrs.as_slice())
+    }
+
+    /// The services of the staged update, for an external advertiser.
+    pub fn staged_services(&self) -> impl Iterator<Item = &Service> {
+        self.staged
+            .iter()
+            .flat_map(|s| s.pend.services.iter().map(|ps| &ps.svc))
+    }
+
+    /// Commit or reject the update staged under `id` and build its response —
+    /// OT `HandleServiceUpdateResult` + `CommitSrpUpdate`. `None` if `id` is
+    /// not the staged update (already completed, or timed out and cleared).
+    /// [`ServiceUpdateResult::Accepted`] commits (a late name conflict still
+    /// yields NAME_EXISTS); the others reject without committing.
+    pub fn complete_update(
+        &mut self,
+        id: u32,
+        result: ServiceUpdateResult,
+        now: Instant,
+        out: &mut [u8],
+    ) -> Option<Reply> {
+        let staged = self.staged.take()?;
+        if staged.id != id {
+            self.staged = Some(staged);
+            return None;
+        }
+        let r = match result {
+            ServiceUpdateResult::Accepted => self.commit(now, staged.pend),
+            ServiceUpdateResult::Duplicate => Err(YXDOMAIN),
+            ServiceUpdateResult::Rejected => Err(REFUSED),
+        };
+        self.write_reply(staged.msg_id, r, out)
     }
 
     fn process<C: CryptoBackend + EcdsaP256>(
@@ -680,6 +882,21 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
         msg: &[u8],
         crypto: &C,
     ) -> R<Done> {
+        let pend = self.validate(now, msg, crypto)?;
+        self.commit(now, pend)
+    }
+
+    /// Parse and fully validate an UPDATE into a staged [`Pending`] without
+    /// committing it — signature, names, leases and conflicts are all checked
+    /// (OT `Server::ProcessDnsUpdate` up to `HandleUpdate`). Used both by
+    /// [`Self::process`] (which commits at once) and by [`Self::stage_update`]
+    /// (which holds the result for an external advertiser).
+    fn validate<C: CryptoBackend + EcdsaP256>(
+        &self,
+        now: Instant,
+        msg: &[u8],
+        crypto: &C,
+    ) -> R<Pending<U>> {
         let (mut p, h) = Parser::new(msg).map_err(|_| FORMERR)?;
         // Zone section.
         if h.qd != 1 {
@@ -722,7 +939,7 @@ impl<const H: usize, const S: usize, const U: usize> SrpServer<H, S, U> {
         }
         self.additional_section(&mut pend, after, msg, h.ar, crypto)?;
         self.handle_update(now, &mut pend)?;
-        self.commit(now, pend)
+        Ok(pend)
     }
 
     fn service_discovery<const V: usize>(
