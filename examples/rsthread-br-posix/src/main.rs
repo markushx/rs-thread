@@ -20,6 +20,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use rs_thread_br::{
+    discovery_proxy::DiscoveryProxy,
     dns_proxy::DnsProxy,
     routing::{DiscoveredPrefix, OmrPrefix, RoutingManager},
     srp_proxy::{SrpProxy, SrpService, conflicts_match},
@@ -746,6 +747,9 @@ async fn main() -> Result<()> {
         inst.srp_server_set_enabled(true, now);
         // Probe each registration on the backbone before committing it.
         inst.srp_server_set_service_update_handler_enabled(srp_handler);
+        // Forward DNS-SD queries the SRP registry cannot answer to the host
+        // discovery proxy (RFC 8766), which resolves them over backbone mDNS.
+        inst.srp_server_set_discovery_proxy_enabled(true);
         if let Ok(prefix) = NetPrefix::from_addr(&omr.prefix, omr.prefix_len) {
             let cfg = ExternalRouteConfig {
                 prefix,
@@ -1146,6 +1150,44 @@ async fn main() -> Result<()> {
                         if let Err(e) = proxy.register(svc) {
                             log::warn!("SrpProxy: register failed: {e}");
                         }
+                    }
+                }
+            });
+
+            // Discovery proxy (RFC 8766): resolve DNS-SD queries the SRP
+            // server could not answer over backbone mDNS. The instance holds
+            // such a query (srp_server_pending_query); we answer it over mDNS
+            // and hand the response back (srp_server_complete_query).
+            let dthread = rsthread;
+            tokio::task::spawn_local(async move {
+                let proxy = match DiscoveryProxy::new("default.service.arpa") {
+                    Ok(p) => p,
+                    Err(e) => {
+                        log::warn!("discovery proxy disabled: {e}");
+                        return;
+                    }
+                };
+                let mut last_id: Option<u32> = None;
+                loop {
+                    dthread.wait_changed().await;
+                    let pending = dthread.with(|inst, _| {
+                        inst.srp_server_pending_query()
+                            .map(|(id, q)| (id, q.to_vec()))
+                    });
+                    let Some((id, query)) = pending else {
+                        continue;
+                    };
+                    if last_id == Some(id) {
+                        continue;
+                    }
+                    last_id = Some(id);
+                    match proxy.answer(&query).await {
+                        Ok(resp) => {
+                            dthread.with(|inst, now| {
+                                inst.srp_server_complete_query(id, &resp, now);
+                            });
+                        }
+                        Err(e) => log::warn!("discovery proxy answer: {e}"),
                     }
                 }
             });
