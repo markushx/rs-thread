@@ -20,9 +20,27 @@
 //! ```
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use mdns_sd::{ServiceDaemon, ServiceInfo};
+
+/// The host addresses worth advertising on the backbone: the off-mesh
+/// routable ones. Link-local (`fe80::/10`), unspecified, loopback and
+/// multicast addresses are dropped — a Thread SRP client in auto-address mode
+/// already omits its mesh-local and link-local addresses, so what remains is
+/// the set backbone hosts can actually reach (via the border router's RIO).
+fn routable_addrs(addrs: &[Ipv6Addr]) -> Vec<IpAddr> {
+    addrs
+        .iter()
+        .filter(|a| {
+            !a.is_unspecified()
+                && !a.is_loopback()
+                && !a.is_multicast()
+                && (a.segments()[0] & 0xffc0) != 0xfe80 // not link-local fe80::/10
+        })
+        .map(|a| IpAddr::V6(*a))
+        .collect()
+}
 
 /// A service registered via Thread SRP and to be re-advertised on the backbone.
 #[derive(Debug, Clone)]
@@ -146,15 +164,22 @@ impl SrpProxy {
             format!("{}.local.", service.host_name)
         };
 
-        // mdns-sd's ServiceInfo takes IPv4; we pass UNSPECIFIED and rely on
-        // the host name being resolved via AAAA records the Thread device
-        // registers separately.  IPv6 address support via mdns-sd is tracked
-        // as a follow-up.
+        // Advertise the SRP-registered IPv6 addresses as the host's AAAA
+        // records, so backbone resolvers can actually reach the Thread device.
+        // Only the off-mesh-routable ones are published (see `routable_addrs`);
+        // an empty set still registers the SRV/TXT/PTR records (no AAAA).
+        let addrs = routable_addrs(&service.host_addrs);
+        if addrs.is_empty() {
+            log::warn!(
+                "SrpProxy: {} has no routable address to advertise",
+                service.instance_name
+            );
+        }
         let info = ServiceInfo::new(
             &svc_domain,
             &service.instance_name,
             &host_name,
-            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            &addrs[..],
             service.port,
             props,
         )
@@ -219,5 +244,40 @@ impl SrpProxy {
 impl Default for SrpProxy {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routable_addrs_drops_unreachable() {
+        let ll: Ipv6Addr = "fe80::1".parse().unwrap();
+        let global: Ipv6Addr = "2001:db8::5".parse().unwrap();
+        let ula: Ipv6Addr = "fd11:22::9".parse().unwrap();
+        let out = routable_addrs(&[ll, global, ula, Ipv6Addr::UNSPECIFIED, Ipv6Addr::LOCALHOST]);
+        // Link-local, unspecified and loopback are dropped; the global and the
+        // ULA (an OMR-prefixed address) survive, in order.
+        assert_eq!(out, vec![IpAddr::V6(global), IpAddr::V6(ula)]);
+    }
+
+    #[test]
+    fn service_info_carries_ipv6_addresses() {
+        // The ServiceInfo the proxy registers must carry the routable IPv6
+        // addresses as the host's records (no mDNS daemon needed to check).
+        let global: Ipv6Addr = "2001:db8::5".parse().unwrap();
+        let addrs = routable_addrs(&[global, "fe80::1".parse().unwrap()]);
+        let info = ServiceInfo::new(
+            "_http._tcp.local.",
+            "dev",
+            "dev.local.",
+            &addrs[..],
+            8080,
+            HashMap::<String, String>::new(),
+        )
+        .unwrap();
+        assert_eq!(info.get_addresses().len(), 1);
+        assert!(info.get_addresses().contains(&IpAddr::V6(global)));
     }
 }
