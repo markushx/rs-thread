@@ -23,12 +23,43 @@ use rs_thread_platform::SettingsStore;
 
 const DNS_PORT: u16 = 53;
 
+/// The largest DNS-SD query forwarded to the discovery proxy; a larger one is
+/// answered locally (discovery queries are small, so this is never hit in
+/// practice).
+const MAX_FWD_QUERY: usize = 512;
+
+/// How long a forwarded query waits for the host's discovery-proxy answer
+/// before the SRP server replies with its own result (`NXDOMAIN`).
+const DISCOVERY_PROXY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// DNS `RCODE` for a name that does not exist (`NXDOMAIN` / `NAME_ERROR`).
+const RCODE_NAME_ERROR: u8 = 3;
+
 /// How long a staged update waits for the external advertiser's verdict
 /// before it is rejected (OT `OPENTHREAD_CONFIG_SRP_SERVER_SERVICE_UPDATE_TIMEOUT`,
 /// a build-time constant we do not mirror exactly). A timeout is a rejection.
 const SERVICE_UPDATE_TIMEOUT: Duration = Duration::from_secs(5);
 
 use crate::{Instance, InstanceCrypto, MAX_UDP_PAYLOAD};
+
+/// The `RCODE` (low nibble of the flags' second byte) of a DNS message.
+fn dns_rcode(msg: &[u8]) -> Option<u8> {
+    msg.get(3).map(|b| b & 0x0f)
+}
+
+/// A DNS-SD query held for the host discovery proxy to answer over the
+/// backbone (RFC 8766). One slot: a second query while this is in flight is
+/// answered locally instead.
+#[derive(Debug)]
+struct PendingQuery {
+    id: u32,
+    buf: [u8; MAX_FWD_QUERY],
+    len: usize,
+    sock: SocketHandle,
+    peer: SocketAddrV6,
+    local: SocketAddrV6,
+    deadline: Instant,
+}
 
 /// Where to send the response for an update staged with a service update
 /// handler, and when it must be answered by.
@@ -91,6 +122,13 @@ pub(crate) struct SrpServerCtx {
     /// socket is on that port itself.
     pub(crate) dns_sock: Option<SocketHandle>,
     registered_any: bool,
+    /// Forward DNS-SD queries this server cannot answer to a host discovery
+    /// proxy (RFC 8766). Off by default.
+    discovery_proxy: bool,
+    /// A query awaiting the host's discovery-proxy answer.
+    pending_query: Option<PendingQuery>,
+    /// Id for the next forwarded query.
+    next_query_id: u32,
     /// Auto-enable mode: the server follows the border-routing infra state
     /// (OT `otSrpServerSetAutoEnableMode`).
     auto_enable: bool,
@@ -115,6 +153,9 @@ impl SrpServerCtx {
             sock: None,
             dns_sock: None,
             registered_any: false,
+            discovery_proxy: false,
+            pending_query: None,
+            next_query_id: 0,
             auto_enable: false,
             infra_running: false,
             handler_enabled: false,
@@ -126,11 +167,9 @@ impl SrpServerCtx {
         let lease = (self.state == SrpServerState::Running)
             .then(|| self.store.next_deadline())
             .flatten();
-        let pending = self.pending.as_ref().map(|p| p.deadline);
-        match (lease, pending) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        let query = self.pending_query.as_ref().map(|p| p.deadline);
+        let reply = self.pending.as_ref().map(|p| p.deadline);
+        [lease, query, reply].into_iter().flatten().min()
     }
 }
 
@@ -143,6 +182,50 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
     /// The registered hosts and services.
     pub fn srp_server_store(&self) -> &SrpServerStore {
         &self.dnssrp.srpd.store
+    }
+
+    /// Whether DNS-SD queries the server cannot answer are forwarded to a host
+    /// discovery proxy (RFC 8766).
+    pub fn srp_server_is_discovery_proxy_enabled(&self) -> bool {
+        self.dnssrp.srpd.discovery_proxy
+    }
+
+    /// Enables or disables discovery-proxy forwarding. When on, a DNS-SD query
+    /// with no local answer is held (see [`srp_server_pending_query`]) for the
+    /// host to resolve over the backbone rather than answered `NXDOMAIN`.
+    /// Disabling drops any in-flight query.
+    ///
+    /// [`srp_server_pending_query`]: Self::srp_server_pending_query
+    pub fn srp_server_set_discovery_proxy_enabled(&mut self, enabled: bool) {
+        self.dnssrp.srpd.discovery_proxy = enabled;
+        if !enabled {
+            self.dnssrp.srpd.pending_query = None;
+        }
+    }
+
+    /// The DNS-SD query awaiting a discovery-proxy answer, if any: its id and
+    /// the raw query bytes for the host to resolve over mDNS. Answer it with
+    /// [`srp_server_complete_query`](Self::srp_server_complete_query).
+    pub fn srp_server_pending_query(&self) -> Option<(u32, &[u8])> {
+        self.dnssrp
+            .srpd
+            .pending_query
+            .as_ref()
+            .map(|p| (p.id, &p.buf[..p.len]))
+    }
+
+    /// Supplies the discovery-proxy answer for query `id` — the host's mDNS
+    /// result as a ready DNS response, which is sent to the Thread client.
+    /// A stale or unknown id is ignored. Returns whether it matched.
+    pub fn srp_server_complete_query(&mut self, id: u32, response: &[u8], now: Instant) -> bool {
+        if self.dnssrp.srpd.pending_query.as_ref().map(|p| p.id) != Some(id) {
+            return false;
+        }
+        let p = self.dnssrp.srpd.pending_query.take().unwrap();
+        self.srp_server_send(now, p.sock, p.peer, p.local, response);
+        self.core.now = now;
+        self.poll(now);
+        true
     }
 
     /// The SRP update response counters, by DNS response code (OT
@@ -429,6 +512,7 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         d.state = SrpServerState::Stopped;
         d.store.clear();
         d.registered_any = false;
+        d.pending_query = None;
         d.pending = None;
         if let Some(s) = d.sock.take() {
             let _ = self.udp.close(s);
@@ -452,6 +536,7 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
     /// timeout rejects the update).
     pub(crate) fn service_srp_server(&mut self, now: Instant) -> bool {
         let mut worked = false;
+        // A staged update whose advertiser never answered in time: reject it.
         if let Some(id) = self
             .dnssrp
             .srpd
@@ -463,12 +548,44 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
             self.srp_server_finish_staged(id, ServiceUpdateResult::Rejected, now);
             worked = true;
         }
-        let d = &mut self.dnssrp.srpd;
-        if d.state == SrpServerState::Running && d.store.next_deadline().is_some_and(|t| t <= now) {
-            d.store.poll(now);
+        // A forwarded query the host did not answer in time: reply with the
+        // SRP server's own result (NXDOMAIN).
+        if self
+            .dnssrp
+            .srpd
+            .pending_query
+            .as_ref()
+            .is_some_and(|p| p.deadline <= now)
+        {
+            self.srp_server_discovery_timeout(now);
             worked = true;
         }
+        {
+            let d = &mut self.dnssrp.srpd;
+            if d.state == SrpServerState::Running
+                && d.store.next_deadline().is_some_and(|t| t <= now)
+            {
+                d.store.poll(now);
+                worked = true;
+            }
+        }
         worked
+    }
+
+    /// Answers a timed-out forwarded query locally and clears the slot.
+    fn srp_server_discovery_timeout(&mut self, now: Instant) {
+        let Some(p) = self.dnssrp.srpd.pending_query.take() else {
+            return;
+        };
+        let mut out = [0u8; MAX_UDP_PAYLOAD];
+        if let Some(n) = self
+            .dnssrp
+            .srpd
+            .store
+            .handle_query(now, &p.buf[..p.len], &mut out)
+        {
+            self.srp_server_send(now, p.sock, p.peer, p.local, &out[..n]);
+        }
     }
 
     /// A datagram on socket `h`: consumed here if it is the SRP server's.
@@ -488,7 +605,31 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
             if is_query {
                 let mut out = [0u8; MAX_UDP_PAYLOAD];
                 if let Some(n) = self.dnssrp.srpd.store.handle_query(now, msg, &mut out) {
-                    self.srp_server_send(now, h, info.meta.peer, info.meta.local, &out[..n]);
+                    let d = &self.dnssrp.srpd;
+                    // When the server has no answer and a host discovery proxy
+                    // is enabled, hold the query for the host to resolve over
+                    // the backbone instead of replying NXDOMAIN now.
+                    let forward = d.discovery_proxy
+                        && d.pending_query.is_none()
+                        && info.len <= MAX_FWD_QUERY
+                        && dns_rcode(&out[..n]) == Some(RCODE_NAME_ERROR);
+                    if forward {
+                        let id = self.dnssrp.srpd.next_query_id;
+                        self.dnssrp.srpd.next_query_id = id.wrapping_add(1);
+                        let mut qbuf = [0u8; MAX_FWD_QUERY];
+                        qbuf[..info.len].copy_from_slice(msg);
+                        self.dnssrp.srpd.pending_query = Some(PendingQuery {
+                            id,
+                            buf: qbuf,
+                            len: info.len,
+                            sock: h,
+                            peer: info.meta.peer,
+                            local: info.meta.local,
+                            deadline: now + DISCOVERY_PROXY_TIMEOUT,
+                        });
+                    } else {
+                        self.srp_server_send(now, h, info.meta.peer, info.meta.local, &out[..n]);
+                    }
                 }
             } else if self.dnssrp.srpd.sock == Some(h) {
                 self.srp_server_handle(now, h, info.meta.peer, info.meta.local, msg);
@@ -630,5 +771,18 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         ) {
             let _ = self.ip6_send(now, &info, PROTO_UDP, &pkt[..n]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RCODE_NAME_ERROR, dns_rcode};
+
+    #[test]
+    fn rcode_reads_the_low_nibble_of_byte_three() {
+        // Flags byte 3: RA/Z/RCODE; only the low nibble is the RCODE.
+        assert_eq!(dns_rcode(&[0, 0, 0x81, 0x83]), Some(RCODE_NAME_ERROR));
+        assert_eq!(dns_rcode(&[0, 0, 0x84, 0x00]), Some(0));
+        assert_eq!(dns_rcode(&[0, 0]), None);
     }
 }
