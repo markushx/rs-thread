@@ -21,6 +21,8 @@ default = []
 [dependencies]
 rs-thread-core = { workspace = true }
 rs-thread-spinel = { workspace = true }
+# CoAP framing for the cross-Backbone-Router b/bq and b/ba messages (backbone module).
+rs-thread-coap = { workspace = true }
 tokio = { workspace = true }
 log = { workspace = true }
 # Cross-platform async TUN interface (macOS utun, Linux /dev/net/tun, Windows wintun).

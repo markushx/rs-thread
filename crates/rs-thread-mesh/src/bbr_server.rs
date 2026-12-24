@@ -638,7 +638,13 @@ impl BbrServer {
     /// backbone link (ADR 0004 step 3). If we are Primary and proxy the
     /// queried DUA, returns an encoded Backbone Answer (`b/ba`) payload to
     /// send back; otherwise `None`. `network_name` is this network's Thread
-    /// Network Name, carried in the answer. OT `Manager::HandleBackboneQuery`.
+    /// Network Name, carried in the answer.
+    ///
+    /// Thread 1.4.1 §9.4 (`PRO_BB.qry` / Backbone Query). OpenThread `main`
+    /// implements only BMLR (`b/bmr`) on the backbone — not Backbone Query /
+    /// Answer — so `b/bq` / `b/ba` are a spec-faithful rs-thread mechanism
+    /// without an OpenThread peer (OT detects DUA duplicates via backbone
+    /// IPv6 ND instead).
     #[must_use]
     pub fn handle_backbone_query(
         &self,
@@ -656,7 +662,7 @@ impl BbrServer {
             rloc16: Rloc16(proxy.rloc16),
             ml_eid: proxy.ml_iid,
             // The ND proxy table does not track per-DUA transaction time yet;
-            // OT reports the time since the last registration here.
+            // the time since the last registration belongs here.
             last_transaction_time: 0,
             network_name: backbone::net_name(network_name),
         };
@@ -667,8 +673,9 @@ impl BbrServer {
     /// step 3). When it reports a DUA we proxy but for a *different* device
     /// (ML-EID), the address is a duplicate on the backbone: the local proxy
     /// entry is removed and [`BackboneConflict::Duplicate`] is returned so the
-    /// caller can notify the registering device. OT
-    /// `Manager::HandleBackboneAnswer`.
+    /// caller can notify the registering device. Thread 1.4.1 §9.4
+    /// (`PRO_BB.ans` / Backbone Answer); see [`Self::handle_backbone_query`]
+    /// on the OpenThread divergence.
     #[must_use]
     pub fn handle_backbone_answer(&mut self, payload: &[u8]) -> BackboneConflict {
         let Ok(ans) = backbone::parse_backbone_answer(payload) else {

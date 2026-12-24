@@ -1,8 +1,60 @@
 # ADR 0004: Backbone Router backbone-link side (DUA / multicast bridging)
 
-- Status: proposed (2026-12-12)
-- Date: 2026-12-12
+- Status: **paused (2026-12-17)** — Thread 1.2 DUA / ND-proxying removed
+  upstream; not developed further toward 1.4.1 (see the Update below). Was
+  "proposed (2026-12-12)".
+- Date: 2026-12-12 (updated 2026-12-17)
 - Scope: Phase 9 (Thread 1.2 Backbone Router), Phase 16 (`rs-thread-br` / `rsthread-br-posix`)
+
+## Update (2026-12-17): upstream removed DUA; work paused
+
+Upstream OpenThread and ot-br-posix have **removed the Domain Unicast Address
+(DUA) feature entirely** — the whole mechanism this ADR's DUA half was built
+around:
+
+- **ot-br-posix** PR [#3360](https://github.com/openthread/ot-br-posix/pull/3360)
+  "[dua] remove DUA routing feature" (merged 2026-05-23) deleted `nd_proxy.*`,
+  `dua_routing_manager.*` and `constants.hpp`, dropped the `OTBR_DUA_ROUTING`
+  option and set `OT_BACKBONE_ROUTER_DUA_NDPROXYING=OFF`. `src/backbone_router/`
+  now holds only `backbone_agent.{cpp,hpp}`, which just tracks Primary/Secondary
+  state and logs.
+- **OpenThread core** PRs #13136 (2026-05-23, "[bbr] remove Backbone Router DUA
+  ND Proxying feature"), #13165 (2026-06-01, remove `OPENTHREAD_CONFIG_DUA_ENABLE`)
+  and #13191 (2026-06-03, "completely remove DUA features and configurations"),
+  plus the test-removal PRs. `dua_manager.cpp` no longer exists anywhere in
+  OpenThread, and `src/core/backbone_router/` has no ND-proxy table.
+
+What survives of the Backbone Router upstream: Primary/Secondary election, MLR
+(`/n/mr`) + the multicast-listeners table, and BMLR (`/b/bmr`) to peer BBRs.
+Note the `/b/bq` / `/b/ba` (Backbone Query / Answer) CoAP messages were **never**
+in OpenThread even before this removal — they are a Thread-spec (`PRO_BB.qry` /
+`PRO_BB.ans`) construct that rs-thread implemented; OT did backbone DUA duplicate
+detection via IPv6 ND, which it has now also dropped. There is likewise **no**
+`/a/aq` → backbone extension in OpenThread (its Address Query handler returns
+silently on a miss).
+
+**Decision (2026-12-17):** do **not** develop the backbone-link / DUA feature
+further toward Thread 1.4.1. Wait for a Thread specification update that
+clarifies the future of DUA / backbone bridging before investing more. The
+already-landed, self-contained increments stay in the tree as a spec-faithful
+(Thread 1.4.1 §5.23–§5.24, §9.4) but **upstream-deprecated** mechanism that
+does **not** interoperate with current ot-br-posix:
+
+- `rs_thread_mesh::bbr_server` / `backbone` (DUA / MLR handlers, `b/bq` / `b/ba`
+  build-parse), `rs-thread-instance::bbr`.
+- `rs_thread_br::backbone` (host CoAP transport, `BackboneSocket`, the
+  All-Network-BBRs group) and `rs_thread_br::backbone_nd` (ND proxy).
+- `rsthread-br-posix --backbone-router` (responder + proactive query/answer on
+  DUA registration).
+
+Explicitly **dropped** (not implemented): the `/a/aq` → `/b/bq` extension
+(step 3 remainder) — it has no upstream counterpart and is unnecessary for DUA
+reachability. The surviving-upstream parts (MLR / BMLR / multicast routing,
+step 4) are also **not** pursued further under this pause, but would be the
+re-entry point if BBR work resumes.
+
+The remainder of this ADR below is retained as the original 2026-12-12 plan and
+historical record.
 
 ## Context
 
