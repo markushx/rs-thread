@@ -197,6 +197,9 @@ impl<S: SettingsStore, C: InstanceCrypto, R: Rng + CryptoRng> Instance<S, C, R> 
         if self.dnssrp.srpd.state != SrpServerState::Disabled {
             return;
         }
+        // The DNS-SD SOA/NS server name derives from the device EUI-64.
+        let eui64 = *self.core.ext.as_bytes();
+        self.dnssrp.srpd.store.set_server_eui64(eui64);
         self.dnssrp.srpd.state = SrpServerState::Stopped;
         match self.dnssrp.srpd.mode {
             SrpAddressMode::Unicast => {
