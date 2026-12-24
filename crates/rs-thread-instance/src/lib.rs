@@ -1111,6 +1111,39 @@ mod tests {
         i.poll(now + Duration::from_secs(1));
     }
 
+    #[cfg(feature = "srp-server")]
+    #[test]
+    fn srp_server_auto_enable_follows_infra() {
+        let mut i = instance();
+        let now = Instant::from_secs(10);
+
+        // Off by default; the server stays disabled.
+        assert!(!i.srp_server_is_auto_enable_mode());
+        assert_eq!(i.srp_server_state(), SrpServerState::Disabled);
+
+        // Turning auto-enable on with no infra reported keeps it disabled.
+        i.srp_server_set_auto_enable_mode(true, now);
+        assert!(i.srp_server_is_auto_enable_mode());
+        assert_eq!(i.srp_server_state(), SrpServerState::Disabled);
+
+        // Infra up enables the server; infra down disables it again.
+        i.srp_server_update_infra_state(true, now);
+        assert_ne!(i.srp_server_state(), SrpServerState::Disabled);
+        i.srp_server_update_infra_state(false, now);
+        assert_eq!(i.srp_server_state(), SrpServerState::Disabled);
+
+        // A direct `set_enabled` call turns auto-enable off.
+        i.srp_server_update_infra_state(true, now);
+        assert_ne!(i.srp_server_state(), SrpServerState::Disabled);
+        i.srp_server_set_enabled(false, now);
+        assert!(!i.srp_server_is_auto_enable_mode());
+        assert_eq!(i.srp_server_state(), SrpServerState::Disabled);
+
+        // With auto-enable off, infra changes no longer toggle the server.
+        i.srp_server_update_infra_state(true, now);
+        assert_eq!(i.srp_server_state(), SrpServerState::Disabled);
+    }
+
     /// The MLE's CSL requests reach the MAC and an SSED frame carries the
     /// CSL IE.
     #[cfg(all(feature = "ftd", feature = "csl"))]
