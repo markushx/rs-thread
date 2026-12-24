@@ -23,14 +23,14 @@ use rs_thread_br::{
     discovery_proxy::DiscoveryProxy,
     dns_proxy::DnsProxy,
     routing::{DiscoveredPrefix, OmrPrefix, RoutingManager},
-    srp_proxy::{SrpProxy, SrpService},
+    srp_proxy::{SrpProxy, SrpService, conflicts_match},
     tun::TunInterface,
 };
 use rs_thread_core::{crypto::soft::SoftCrypto, time::Instant, types::NetworkKey};
 use rs_thread_embassy::{Resources, RsThread};
 use rs_thread_instance::{
     BrFlags, Config, Dataset, ExternalRouteConfig, Instance, NetPrefix, OnMeshPrefixConfig,
-    RANDOM_EXT_ADDRESS, srp_server_types as sst,
+    RANDOM_EXT_ADDRESS, ServiceUpdateResult, srp_server_types as sst,
 };
 use rs_thread_ncp::{
     radio_spinel::RadioSpinel, rcp::Transport as RcpTransport, transport::SocketTransport,
@@ -41,6 +41,10 @@ use tokio::sync::mpsc;
 
 #[cfg(feature = "rest")]
 mod rest;
+
+/// How long to wait for mDNS probing (RFC 6762: 3 probes ~250 ms apart) to
+/// surface a name conflict before accepting a staged SRP update.
+const SRP_PROBE_WINDOW: Duration = Duration::from_millis(1500);
 
 // ── CLI (matches otbr-agent) ──────────────────────────────────────────────────
 
@@ -152,6 +156,15 @@ struct Args {
     /// back.
     #[arg(long = "backbone-router")]
     backbone_router: bool,
+
+    /// Register an SRP service-update handler so each registration is probed
+    /// on the backbone (RFC 6762) before it is committed: a name already
+    /// claimed on the link is rejected with a DNS name conflict instead of
+    /// being advertised under a renamed name (OpenThread's advertising-proxy
+    /// behaviour).  Off by default; when off, registrations commit immediately
+    /// and are advertised after the fact.
+    #[arg(long = "srp-handler")]
+    srp_handler: bool,
 }
 
 impl Args {
@@ -729,8 +742,11 @@ async fn main() -> Result<()> {
 
     // 5. Enable the SRP server and publish the OMR prefix to Network Data.
     let omr = OmrPrefix::random();
+    let srp_handler = args.srp_handler;
     rsthread.with(|inst, now| {
         inst.srp_server_set_enabled(true, now);
+        // Probe each registration on the backbone before committing it.
+        inst.srp_server_set_service_update_handler_enabled(srp_handler);
         // Forward DNS-SD queries the SRP registry cannot answer to the host
         // discovery proxy (RFC 8766), which resolves them over backbone mDNS.
         inst.srp_server_set_discovery_proxy_enabled(true);
@@ -1003,6 +1019,72 @@ async fn main() -> Result<()> {
 
                 loop {
                     rsthread.wait_changed().await;
+
+                    // Service-update handler: when enabled, a registration is
+                    // held (not yet committed). Probe its names on the backbone
+                    // and reject the update on a conflict; otherwise accept it
+                    // and let the reactive diff below advertise it durably.
+                    if srp_handler {
+                        let staged = rsthread.with(|inst, _| {
+                            let id = inst.srp_server_staged_update_id()?;
+                            let store = inst.srp_server_store();
+                            let host_label = store
+                                .staged_host_name()
+                                .and_then(|n| n.labels().next())
+                                .map(|l| String::from_utf8_lossy(l).into_owned())?;
+                            let host_name = format!("{host_label}.local.");
+                            let host_addrs = store.staged_addresses().to_vec();
+                            let domain = store.domain().clone();
+                            let adds: Vec<SrpService> = store
+                                .staged_services()
+                                .filter(|s| !s.deleted)
+                                .map(|s| SrpService {
+                                    instance_name: String::from_utf8_lossy(s.instance_label())
+                                        .into_owned(),
+                                    service_type: build_service_type(&s.service_name, &domain),
+                                    port: s.port,
+                                    txt: parse_srp_txt(s.txt.as_slice()),
+                                    host_name: host_name.clone(),
+                                    host_addrs: host_addrs.clone(),
+                                })
+                                .collect();
+                            Some((id, host_name, adds))
+                        });
+                        if let Some((id, host_name, adds)) = staged {
+                            let verdict = if adds.is_empty() {
+                                // A removal (or key-only) update: nothing to probe.
+                                ServiceUpdateResult::Accepted
+                            } else {
+                                let instances: Vec<String> =
+                                    adds.iter().map(|s| s.instance_name.clone()).collect();
+                                {
+                                    let mut proxy = srp2.borrow_mut();
+                                    let _ = proxy.take_name_conflicts();
+                                    for svc in &adds {
+                                        if let Err(e) = proxy.register(svc.clone()) {
+                                            log::warn!("SrpProxy: probe register: {e}");
+                                        }
+                                    }
+                                }
+                                // Wait out the mDNS probing window.
+                                tokio::time::sleep(SRP_PROBE_WINDOW).await;
+                                let conflicts = srp2.borrow().take_name_conflicts();
+                                if conflicts_match(&conflicts, &host_name, &instances) {
+                                    // Withdraw the renamed records and reject.
+                                    let _ = srp2.borrow_mut().unregister_host(&host_name);
+                                    log::info!(
+                                        "SrpProxy: name conflict for {host_name}, rejecting"
+                                    );
+                                    ServiceUpdateResult::Duplicate
+                                } else {
+                                    ServiceUpdateResult::Accepted
+                                }
+                            };
+                            rsthread.with(|inst, now| {
+                                inst.srp_server_complete_update(id, verdict, now)
+                            });
+                        }
+                    }
 
                     // Snapshot the SRP server store synchronously.
                     let (active_ids, services) = rsthread.with(|inst, _| {

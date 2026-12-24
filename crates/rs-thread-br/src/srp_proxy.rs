@@ -22,7 +22,7 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use mdns_sd::{ServiceDaemon, ServiceInfo};
+use mdns_sd::{DaemonEvent, Receiver, ServiceDaemon, ServiceInfo};
 
 /// The host addresses worth advertising on the backbone: the off-mesh
 /// routable ones. Link-local (`fe80::/10`), unspecified, loopback and
@@ -69,6 +69,10 @@ pub struct SrpProxy {
     /// Tracks the mDNS full-name for every registered service so we can
     /// unregister it on host removal.
     registered: HashMap<String, Vec<String>>,
+    /// The daemon's monitor channel, from which name conflicts (RFC 6762
+    /// probing renamed one of our records) are drained by
+    /// [`take_name_conflicts`](Self::take_name_conflicts).
+    monitor: Option<Receiver<DaemonEvent>>,
 }
 
 impl std::fmt::Debug for SrpProxy {
@@ -85,6 +89,7 @@ impl SrpProxy {
         Self {
             daemon: None,
             registered: HashMap::new(),
+            monitor: None,
         }
     }
 
@@ -95,6 +100,9 @@ impl SrpProxy {
     pub fn start(&mut self, service_name: &str, border_agent_port: u16) -> std::io::Result<()> {
         let daemon =
             ServiceDaemon::new().map_err(|e| std::io::Error::other(format!("mdns-sd: {e}")))?;
+        // Watch the daemon's events so name conflicts (a probe rename) can be
+        // reported back to the SRP server.
+        self.monitor = daemon.monitor().ok();
 
         // Build the host name for DNS-SD host record from the system hostname.
         let host = std::process::Command::new("hostname")
@@ -239,6 +247,35 @@ impl SrpProxy {
         }
         Ok(())
     }
+
+    /// Drains the name-conflict events seen since the last call: each is the
+    /// original name of a record that RFC 6762 probing found already claimed on
+    /// the link and that `mdns-sd` therefore renamed. The advertising proxy
+    /// treats such a rename as a conflict and rejects the SRP update, rather
+    /// than letting the device be advertised under a changed name.
+    pub fn take_name_conflicts(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(rx) = &self.monitor {
+            while let Ok(ev) = rx.try_recv() {
+                if let DaemonEvent::NameChange(change) = ev {
+                    out.push(change.original);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Whether any `conflicts` name (from [`SrpProxy::take_name_conflicts`]) refers
+/// to `host_name` or to one of the service instance labels in `instances` — the
+/// records of the update being advertised.
+pub fn conflicts_match(conflicts: &[String], host_name: &str, instances: &[String]) -> bool {
+    let strip = |s: &str| s.trim_end_matches('.').to_owned();
+    let host = strip(host_name);
+    conflicts.iter().any(|c| {
+        let c = strip(c);
+        c == host || instances.iter().any(|i| c.starts_with(&format!("{i}.")))
+    })
 }
 
 impl Default for SrpProxy {
@@ -250,6 +287,33 @@ impl Default for SrpProxy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conflicts_match_host_and_instances() {
+        let conflicts = vec![
+            "office._ipp._tcp.local.".to_owned(),
+            "printer.local.".to_owned(),
+        ];
+        // Host-name conflict (trailing dot ignored).
+        assert!(conflicts_match(&conflicts, "printer.local", &[]));
+        // Service-instance conflict matched by its label prefix.
+        assert!(conflicts_match(
+            &conflicts,
+            "other.local.",
+            &["office".to_owned()]
+        ));
+        // No overlap.
+        assert!(!conflicts_match(
+            &conflicts,
+            "other.local.",
+            &["lobby".to_owned()]
+        ));
+        assert!(!conflicts_match(
+            &[],
+            "printer.local.",
+            &["office".to_owned()]
+        ));
+    }
 
     #[test]
     fn routable_addrs_drops_unreachable() {
